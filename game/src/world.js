@@ -169,6 +169,14 @@ export function buildWorld() {
       }
     }
 
+  // --- Windmills and sky docks: the Emberwind made visible. Windmills mark
+  // the wind lanes between districts; sky docks are launch towers where a
+  // glider climbs up and steps off into a thermal. ---
+  for (const [x, y] of [[-520, 980], [620, 330], [-420, -980]])
+    objects.push({ kind: 'windmill', x, y, w: 64, d: 64, h: 250, solid: 40, seed: x });
+  for (const [x, y, label] of [[-920, 900, 'SKY DOCK'], [-360, 560, 'SKY DOCK'], [1320, 900, 'SKY DOCK']])
+    objects.push({ kind: 'skydock', x, y, w: 58, d: 58, h: 210, solid: 36, seed: y, label });
+
   // --- Sun shards: 24 collectibles at landmarks and along routes ---
   const shardSpots = [
     [-1050, 920], [-1240, 1180], [-820, 760], [-420, 640], [-90, 355], [140, 113],

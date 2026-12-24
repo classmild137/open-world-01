@@ -4,7 +4,11 @@
 // a human touches a key.
 
 import { buildWorld, DISTRICTS, NEIGHBOURS, QUESTS, GREETINGS, ROADS, WORLD_R, makeRng } from './world.js';
+import { SKY_RINGS, THERMALS, GLIDE, stepGlide, ringsThreaded } from './emberwind-sky-sail.js';
+import { CONTRACTS, LANDMARKS, contractSatisfied, undiscoveredLandmark } from './contracts-and-discoveries.js';
 import * as sfx from './audio.js';
+
+export { SKY_RINGS, THERMALS, CONTRACTS, LANDMARKS };
 
 export const S = {
   time: 0, dayT: 0.34, raining: false, rainT: 90,
@@ -18,6 +22,10 @@ export const S = {
   world: buildWorld(),
   neighbours: [], traffic: [], deer: [], birds: [], particles: [], fireworks: [],
   greeting: '', greetingT: 0, stepT: 0,
+  // Emberwind sky-sail + contracts + discoveries (v2 systems).
+  gliding: false, sailUp: false, windStamina: 100, inThermal: false,
+  ringsClaimed: new Set(), contract: 0, contractsDone: 0,
+  landmarksFound: new Set(), justLanded: false,
 };
 
 const rng = makeRng(777);
@@ -59,7 +67,7 @@ function gainXp(amount) {
   const need = S.level * 100;
   if (S.xp >= need) {
     S.xp -= need; S.level++;
-    const unlock = { 2: 'Sprint boots — hold SHIFT to run faster', 3: 'Turbo buggy — hold SHIFT while driving', 4: 'Golden compass — route line on the minimap' }[S.level];
+    const unlock = { 2: 'Sprint boots — hold SHIFT to run faster', 3: 'Turbo buggy — hold SHIFT while driving', 4: 'Golden compass — route line on the minimap', 5: 'Emberwing master of the vale' }[S.level];
     toast(`Level ${S.level}!${unlock ? ' ' + unlock : ''}`, 6);
     sfx.sfxLevelUp();
     burst(S.player.x, S.player.y, 60, '#f2c14e', 26);
@@ -138,6 +146,55 @@ export function toggleVehicle() {
     S.driving = true;
     sfx.sfxHorn();
     toast('Driving the vale buggy — W/S throttle, A/D steer, SPACE handbrake.', 3.5);
+  }
+}
+
+// G key: unfurl / furl the Emberwing on foot; raise / lower the buggy sail.
+export function toggleGlide() {
+  const p = S.player;
+  if (S.driving) {
+    S.sailUp = !S.sailUp;
+    toast(S.sailUp ? 'Sail up — the Emberwind pushes the buggy. Steering runs loose!' : 'Sail furled.', 3);
+    return;
+  }
+  if (S.gliding) {
+    S.gliding = false;
+    toast('Wing furled — dropping in!', 2.2);
+  } else {
+    S.gliding = true;
+    p.z = Math.max(p.z, GLIDE.launchZ);
+    p.vz = 0;
+    toast('Emberwing open! A/D steer · SHIFT dive · ride a thermal to climb · G to land', 4.5);
+    burst(p.x, p.y, p.z, '#ffb84e', 18);
+  }
+}
+
+export function contractTarget() {
+  const c = CONTRACTS[S.contract];
+  return c ? { x: c.x, y: c.y, label: c.title } : null;
+}
+
+function checkContractsAndDiscoveries() {
+  const p = S.player;
+  const c = CONTRACTS[S.contract];
+  if (c && contractSatisfied(c, {
+    x: p.x, y: p.y, driving: S.driving, gliding: S.gliding,
+    rings: S.ringsClaimed.size, justLanded: S.justLanded,
+  })) {
+    S.coins += c.coins; S.contractsDone++; S.contract++;
+    gainXp(c.xp);
+    sfx.sfxQuestDone();
+    burst(p.x, p.y, 80, '#7fd4e0', 26);
+    const next = CONTRACTS[S.contract];
+    toast(`Contract done: ${c.title} (+${c.coins} coins)${next ? '  Next: ' + next.title : '  All 9 contracts complete!'}`, 6);
+  }
+  const found = undiscoveredLandmark(p.x, p.y, S.landmarksFound);
+  if (found >= 0) {
+    S.landmarksFound.add(found);
+    const lm = LANDMARKS[found];
+    gainXp(20);
+    burst(p.x, p.y, 90, '#ffe9b8', 22);
+    toast(`Discovered: ${lm.name} (${S.landmarksFound.size}/8) — ${lm.note}`, 5);
   }
 }
 
@@ -325,13 +382,14 @@ export function update(dt) {
   if (S.driving) {
     // Buggy physics: throttle, steering that tightens with speed, handbrake drift.
     const turbo = S.level >= 3 && input.sprint;
-    const maxSpeed = turbo ? 620 : 460;
+    const maxSpeed = (turbo ? 620 : 460) + (S.sailUp ? 150 : 0);
     b.speed += input.fwd * (input.fwd > 0 ? 340 : 420) * dt;
+    if (S.sailUp && input.fwd > 0) b.speed += 130 * dt; // Emberwind in the sail
     b.speed -= b.speed * (input.fwd === 0 ? 0.9 : 0.22) * dt;
     if (!S.demo && key('Space')) b.speed -= b.speed * 2.4 * dt;
     b.speed = Math.max(-170, Math.min(maxSpeed, b.speed));
     const grip = Math.min(1, Math.abs(b.speed) / 220);
-    b.angle += input.turn * 1.85 * grip * dt * Math.sign(b.speed || 1);
+    b.angle += input.turn * (S.sailUp ? 1.25 : 1.85) * grip * dt * Math.sign(b.speed || 1);
     b.steer = input.turn;
     let nx = b.x + Math.cos(b.angle) * b.speed * dt;
     let ny = b.y + Math.sin(b.angle) * b.speed * dt;
@@ -343,8 +401,35 @@ export function update(dt) {
     p.x = b.x; p.y = b.y; p.angle = b.angle; p.moving = Math.abs(b.speed) > 8;
     if (turbo && Math.abs(b.speed) > 380 && rng() < 0.6)
       S.particles.push({ x: b.x - Math.cos(b.angle) * 40, y: b.y - Math.sin(b.angle) * 40, z: 16, vx: -Math.cos(b.angle) * 90, vy: -Math.sin(b.angle) * 90, vz: 26, life: 0.4, colour: '#ffb84e' });
+  } else if (S.gliding) {
+    // Emberwing glide: steer with A/D, SHIFT dives for speed, thermals lift.
+    const turn = S.demo ? input.turn
+      : (key('KeyD') || key('ArrowRight') ? 1 : 0) - (key('KeyA') || key('ArrowLeft') ? 1 : 0);
+    const ev = stepGlide(p, { turn, sprint: !!input.sprint }, dt, S.windStamina);
+    S.windStamina = ev.stamina;
+    S.inThermal = ev.inThermal;
+    p.moving = true;
+    p.walkPhase += dt * 4;
+    const [cx, cy] = collide(p.x, p.y, 18);
+    p.x = cx; p.y = cy;
+    if (rng() < 0.18)
+      S.particles.push({ x: p.x, y: p.y, z: p.z - 14, vx: -Math.cos(p.angle) * 60, vy: -Math.sin(p.angle) * 60, vz: -12, life: 0.45, colour: '#ffd98a' });
+    for (const i of ringsThreaded(p, S.ringsClaimed)) {
+      S.ringsClaimed.add(i);
+      S.coins += 25;
+      gainXp(30);
+      sfx.sfxQuestDone();
+      burst(SKY_RINGS[i].x, SKY_RINGS[i].y, SKY_RINGS[i].z, '#ffd94e', 30);
+      toast(`Sky ring ${S.ringsClaimed.size}/12 — ${SKY_RINGS[i].route}! +25 coins`, 4);
+    }
+    if (ev.landed) {
+      S.gliding = false; S.inThermal = false; S.justLanded = true;
+      burst(p.x, p.y, 24, '#e8d9ae', 14);
+      toast('Touchdown. G to fly again — thermals over landmarks lift you.', 3.5);
+    }
   } else {
     // On foot: camera-relative WASD, sprint, jump, swim-slow in the lake.
+    S.windStamina = Math.min(100, S.windStamina + GLIDE.staminaRefill * dt);
     const run = input.sprint ? (S.level >= 2 ? 330 : 265) : 185;
     let mx = 0, my = 0;
     if (S.demo) {
@@ -382,7 +467,10 @@ export function update(dt) {
     while (diff < -Math.PI) diff += Math.PI * 2;
     S.cam.yaw += diff * Math.min(1, dt * (S.driving ? 2.6 : 3.4));
   }
-  S.cam.dist += ((S.driving ? 430 : 320) - S.cam.dist) * Math.min(1, dt * 2);
+  S.cam.dist += ((S.gliding ? 500 : S.driving ? 430 : 320) - S.cam.dist) * Math.min(1, dt * 2);
+
+  checkContractsAndDiscoveries();
+  S.justLanded = false;
 
   // --- district banner ---
   let here = 'Emberfall Vale';

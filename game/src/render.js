@@ -6,7 +6,7 @@
 // task and vehicle.
 
 import { DISTRICTS, ROADS, QUESTS } from './world.js';
-import { S, questTarget } from './sim.js';
+import { S, questTarget, contractTarget, SKY_RINGS, THERMALS, CONTRACTS, LANDMARKS } from './sim.js';
 
 let ctx, W, H;
 export function initRender(canvas) {
@@ -52,7 +52,7 @@ function setupCamera() {
   rightX = -fwdY; rightY = fwdX;
   camX = focus.x - fwdX * S.cam.dist;
   camY = focus.y - fwdY * S.cam.dist;
-  camH = 118 + S.cam.pitch * 145;
+  camH = 118 + S.cam.pitch * 145 + (S.gliding ? S.player.z * 0.82 : 0);
   focal = H * 1.02;
   horizon = H * (0.45 - S.cam.pitch * 0.19);
 }
@@ -444,6 +444,41 @@ function drawObject(o) {
       groundQuad(o.x - o.w / 2, o.y - o.d / 2, o.x + o.w / 2, o.y - o.d / 2, o.x + o.w / 2, o.y + o.d / 2, o.x - o.w / 2, o.y + o.d / 2, '#9a7a52');
       break;
     }
+    case 'windmill': {
+      shadow(o.x, o.y, o.w * 0.7);
+      const bl = project(o.x - o.w / 2, o.y + o.d / 2, 0), br = project(o.x + o.w / 2, o.y + o.d / 2, 0);
+      const tl = project(o.x - 18, o.y + 16, o.h), tr = project(o.x + 18, o.y + 16, o.h);
+      const apex = project(o.x, o.y, o.h + 52);
+      if (bl && br && tl && tr && apex) {
+        poly([bl, br, tr, tl], '#e8d9b8');
+        poly([tl, tr, apex], '#b5523c');
+      }
+      const hub = project(o.x, o.y + 30, o.h - 26);
+      if (hub) {
+        ctx.strokeStyle = '#f6ecd8'; ctx.lineWidth = Math.max(2, 10 * s); ctx.lineCap = 'round';
+        for (let i = 0; i < 4; i++) {
+          const a = S.time * 0.9 + (i * Math.PI) / 2 + o.seed;
+          ctx.beginPath(); ctx.moveTo(hub.x, hub.y);
+          ctx.lineTo(hub.x + Math.cos(a) * 86 * s, hub.y + Math.sin(a) * 86 * s); ctx.stroke();
+        }
+        ctx.fillStyle = '#8c4a3c';
+        ctx.beginPath(); ctx.arc(hub.x, hub.y, Math.max(2.5, 9 * s), 0, 6.29); ctx.fill();
+      }
+      break;
+    }
+    case 'skydock': {
+      shadow(o.x, o.y, o.w * 0.7);
+      drawBox(o, '#a5855c', '#8c6a42');
+      const deck = project(o.x, o.y, o.h + 6);
+      if (deck) {
+        ctx.fillStyle = '#c96f3b';
+        ctx.beginPath(); ctx.ellipse(deck.x, deck.y, 62 * s, 17 * s, 0, 0, 6.29); ctx.fill();
+        ctx.strokeStyle = '#ffe9b8'; ctx.lineWidth = Math.max(1.6, 4 * s);
+        ctx.beginPath(); ctx.ellipse(deck.x, deck.y, 40 * s, 11 * s, 0, 0, 6.29); ctx.stroke();
+      }
+      if (o.label && p.depth < 1500) label(o.x, o.y, o.h + 74, o.label);
+      break;
+    }
     case 'flowers': {
       const cols = ['#e87aa1', '#f2c14e', '#ffffff', '#c94f6d'];
       for (let i = 0; i < 9; i++) {
@@ -476,7 +511,7 @@ function drawPerson(x, y, z, angle, coat, hat, phase, moving, name, isPlayer) {
   if (!p) return;
   const s = p.s, h = 64 * s;
   shadow(x, y, 20);
-  const swing = moving ? Math.sin(phase) * 13 * s : 0;
+  const swing = (isPlayer && S.gliding) ? 0 : moving ? Math.sin(phase) * 13 * s : 0;
   ctx.lineCap = 'round';
   ctx.strokeStyle = '#4a3a52'; ctx.lineWidth = Math.max(2, 7.5 * s);
   ctx.beginPath();
@@ -502,6 +537,30 @@ function drawPerson(x, y, z, angle, coat, hat, phase, moving, name, isPlayer) {
     const flut = Math.sin(S.time * 7) * 4 * s;
     poly([{ x: p.x - 6 * s, y: p.y - h * 0.8 }, { x: p.x + 6 * s, y: p.y - h * 0.8 },
       { x: p.x - 14 * s, y: p.y - h * 0.62 + flut }], '#e86a2b');
+  }
+  if (isPlayer && S.gliding) { // the Emberwing: a swept orange sail overhead
+    const flap = Math.sin(S.time * 5) * 7 * s;
+    poly([
+      { x: p.x - 92 * s, y: p.y - h * 0.98 + flap },
+      { x: p.x - 34 * s, y: p.y - h * 1.22 },
+      { x: p.x, y: p.y - h * 1.34 },
+      { x: p.x + 34 * s, y: p.y - h * 1.22 },
+      { x: p.x + 92 * s, y: p.y - h * 0.98 + flap },
+      { x: p.x + 26 * s, y: p.y - h * 0.9 },
+      { x: p.x - 26 * s, y: p.y - h * 0.9 },
+    ], '#e86a2b');
+    poly([
+      { x: p.x - 92 * s, y: p.y - h * 0.98 + flap },
+      { x: p.x - 34 * s, y: p.y - h * 1.22 },
+      { x: p.x, y: p.y - h * 1.34 },
+      { x: p.x, y: p.y - h * 0.9 },
+      { x: p.x - 26 * s, y: p.y - h * 0.9 },
+    ], '#f28a3c');
+    ctx.strokeStyle = '#8c4a1b'; ctx.lineWidth = Math.max(1.6, 3.4 * s);
+    ctx.beginPath();
+    ctx.moveTo(p.x - 92 * s, p.y - h * 0.98 + flap);
+    ctx.quadraticCurveTo(p.x, p.y - h * 1.42, p.x + 92 * s, p.y - h * 0.98 + flap);
+    ctx.stroke();
   }
   ctx.fillStyle = '#f2c49b';
   ctx.beginPath(); ctx.arc(p.x, p.y - h * 0.9, 10.5 * s, 0, 6.29); ctx.fill();
@@ -539,6 +598,16 @@ function drawBuggy(b, colour, withDriver) {
   if (cab.every(Boolean) && cabTop.every(Boolean)) {
     poly([cab[2], cab[3], cabTop[3], cabTop[2]], 'rgba(150,205,230,0.75)');
     poly(cabTop, shade(colour, 0.95));
+  }
+  if (b === S.buggy && S.sailUp) { // Emberwind sail over the buggy
+    const mastTop = corner(-16, 0, 150), mastBase = corner(-16, 0, 40);
+    const sailTip = corner(38, 0, 52), sailMid = corner(6, 0, 96);
+    if (mastTop && mastBase && sailTip && sailMid) {
+      poly([mastTop, mastBase, sailTip], '#f6ecd8');
+      poly([mastTop, sailTip, sailMid], '#e86a2b');
+      ctx.strokeStyle = '#6b4a2f'; ctx.lineWidth = Math.max(1.8, 4.5 * s);
+      ctx.beginPath(); ctx.moveTo(mastBase.x, mastBase.y); ctx.lineTo(mastTop.x, mastTop.y); ctx.stroke();
+    }
   }
   for (const [along, side] of [[30, -25], [30, 25], [-30, -25], [-30, 25]]) {
     const w = corner(along, side, 13);
@@ -622,6 +691,52 @@ function drawBeacon() {
     ctx.font = `800 ${r}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('!', mark.x, mark.y + r * 0.36);
+  }
+}
+
+// Sky rings, thermal columns and the golden route chevrons on the ground —
+// the Emberwind systems, readable from across the vale.
+function drawSkyRingsThermalsAndRoute() {
+  for (const t of THERMALS) {
+    const base = project(t.x, t.y, 0);
+    if (!base || base.depth > (S.gliding ? 2600 : 1100)) continue;
+    ctx.strokeStyle = 'rgba(255,214,140,0.4)';
+    ctx.lineWidth = Math.max(1.6, 4 * base.s);
+    for (let i = 0; i < 3; i++) {
+      const z = ((S.time * 90 + i * 150) % 450);
+      const p = project(t.x, t.y, z);
+      if (!p) continue;
+      const r = (70 - z * 0.06) * p.s;
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.3, 0, 0, 6.29); ctx.stroke();
+    }
+  }
+  SKY_RINGS.forEach((ring, i) => {
+    const p = project(ring.x, ring.y, ring.z);
+    if (!p || p.depth > 2800) return;
+    const claimed = S.ringsClaimed.has(i);
+    const r = Math.max(7, Math.min(92, 105 * p.s));
+    ctx.strokeStyle = claimed ? 'rgba(168,230,195,0.55)' : '#ffd94e';
+    ctx.lineWidth = Math.max(2.4, 11 * p.s);
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 6.29); ctx.stroke();
+    ctx.strokeStyle = claimed ? 'rgba(168,230,195,0.3)' : 'rgba(232,106,43,0.85)';
+    ctx.lineWidth = Math.max(1.4, 4.5 * p.s);
+    ctx.beginPath(); ctx.arc(p.x, p.y, r * 0.86, 0, 6.29); ctx.stroke();
+    if (!claimed && p.depth > 800 && p.depth < 1500) label(ring.x, ring.y, ring.z + 130, `SKY RING ${i + 1}/12`);
+  });
+  // Golden chevrons on the ground point along the quest route.
+  const target = questTarget();
+  if (target && !S.gliding) {
+    const dx = target.x - S.player.x, dy = target.y - S.player.y;
+    const dist = Math.hypot(dx, dy);
+    const ux = dx / (dist || 1), uy = dy / (dist || 1);
+    for (let d = 130; d < Math.min(dist, 1150); d += 150) {
+      const cx = S.player.x + ux * d, cy = S.player.y + uy * d;
+      const tip = project(cx + ux * 34, cy + uy * 34, 4);
+      const left = project(cx - uy * 30 - ux * 20, cy + ux * 30 - uy * 20, 4);
+      const right = project(cx + uy * 30 - ux * 20, cy - ux * 30 - uy * 20, 4);
+      if (tip && left && right)
+        poly([tip, left, right], `rgba(255,217,78,${0.75 - d / 2200})`);
+    }
   }
 }
 
@@ -790,6 +905,24 @@ function drawMinimap(cx, cy, r, full = false) {
       ctx.fillText(full ? d.name : d.name.replace('Lantern ','').replace(' Hollow','').replace(' Ruins','').replace(' Mirror',''), mx(d.x), my(d.y) - (full ? 14 : 9));
     }
   }
+  SKY_RINGS.forEach((ring, i) => {
+    ctx.strokeStyle = S.ringsClaimed.has(i) ? 'rgba(127,224,168,0.8)' : '#e86a2b';
+    ctx.lineWidth = full ? 3.4 : 2.2;
+    ctx.beginPath(); ctx.arc(mx(ring.x), my(ring.y), full ? 8 : 5, 0, 6.29); ctx.stroke();
+  });
+  LANDMARKS.forEach((lm, i) => {
+    ctx.fillStyle = S.landmarksFound.has(i) ? '#ffd94e' : 'rgba(255,246,224,0.75)';
+    const s = full ? 6 : 4;
+    poly([{ x: mx(lm.x), y: my(lm.y) - s }, { x: mx(lm.x) + s * 0.7, y: my(lm.y) },
+      { x: mx(lm.x), y: my(lm.y) + s }, { x: mx(lm.x) - s * 0.7, y: my(lm.y) }], ctx.fillStyle);
+  });
+  const ct = contractTarget();
+  if (ct) {
+    ctx.fillStyle = '#7fd4e0';
+    ctx.beginPath(); ctx.arc(mx(ct.x), my(ct.y), full ? 9 : 6, 0, 6.29); ctx.fill();
+    ctx.fillStyle = '#12303a';
+    text('C', mx(ct.x), my(ct.y) + (full ? 6 : 4.5), full ? 15 : 10.5, '#12303a', 800, 'center');
+  }
   // Buggy marker, then the traveller as a facing arrow.
   ctx.fillStyle = '#2b8a8f';
   ctx.beginPath(); ctx.arc(mx(S.buggy.x), my(S.buggy.y), full ? 8 : 5.5, 0, 6.29); ctx.fill();
@@ -814,9 +947,9 @@ function drawMinimap(cx, cy, r, full = false) {
 function drawHud() {
   // Title + quest tracker, top-left.
   text('EMBERFALL VALE', 24, 40, 27, '#ffe9b8', 800, 'left', 'Georgia, serif');
-  text('the five ember seals', 25, 62, 14.5, 'rgba(255,246,224,0.85)', 600, 'left', 'Georgia, serif');
+  text('ride the Emberwind · 6 districts · 12 sky rings · 9 contracts', 25, 62, 14.5, 'rgba(255,246,224,0.92)', 700, 'left', 'Georgia, serif');
   const q = QUESTS[S.quest];
-  panel(18, 76, 372, q ? 104 : 76);
+  panel(18, 76, 392, 140);
   if (q) {
     text(`QUEST ${S.quest + 1}/6 · ${q.title}`, 36, 106, 17.5, '#ffd94e', 800);
     wrapText(q.task, 36, 132, 338, 16.5, '#fff6e0');
@@ -829,6 +962,14 @@ function drawHud() {
   } else {
     text('✦ The Sunspire burns — free roam ✦', 36, 108, 17.5, '#ffd94e', 800);
     text('Shards, neighbours and roads await.', 36, 134, 15.5, '#fff6e0', 600);
+  }
+  const contract = CONTRACTS[S.contract];
+  if (contract) {
+    const ct = contractTarget();
+    const cd = ct ? Math.round(Math.hypot(ct.x - S.player.x, ct.y - S.player.y) / 10) : 0;
+    text(`CONTRACT ${S.contract + 1}/9 · ${contract.title} · ${cd} m`, 36, 196, 14.5, '#7fd4e0', 800);
+  } else {
+    text('CONTRACTS 9/9 complete ✦', 36, 196, 14.5, '#7fd4e0', 800);
   }
   // Compass strip, top-centre.
   const cw = 330, cx = W / 2 - cw / 2;
@@ -847,8 +988,9 @@ function drawHud() {
     text('▶ DEMO — press any key or click to play', W / 2, 90, 16.5, '#ffe9b8', 700, 'center');
   }
   // Wallet, shards, level, clock — top-right.
-  panel(W - 252, 16, 234, 96);
+  panel(W - 252, 16, 234, 122);
   text(`🪙 ${S.coins}    ◆ ${S.shards}/24 shards`, W - 234, 48, 18, '#fff6e0', 700);
+  text(`◎ rings ${S.ringsClaimed.size}/12   ✦ places ${S.landmarksFound.size}/8`, W - 234, 122, 14.5, '#ffd98a', 700);
   text(`Level ${S.level}`, W - 234, 76, 16, '#a8e6c3', 800);
   ctx.fillStyle = 'rgba(255,255,255,0.18)';
   ctx.beginPath(); ctx.roundRect(W - 160, 64, 128, 11, 5); ctx.fill();
@@ -867,10 +1009,20 @@ function drawHud() {
   }
   // Controls hint, bottom-left.
   panel(18, H - 92, 430, 74, 0.6);
-  text(S.driving
-    ? 'W/S drive · A/D steer · SPACE handbrake · F hop out'
-    : 'W walk · A/D turn · SHIFT sprint · SPACE jump · E talk / use · F buggy', 34, H - 60, 15, '#fff6e0', 600);
+  text(S.gliding
+    ? 'GLIDING — A/D steer · SHIFT dive · ride thermals to climb · G land'
+    : S.driving
+      ? 'W/S drive · A/D steer · SPACE handbrake · G sail · F hop out'
+      : 'W walk · A/D turn · SHIFT sprint · SPACE jump · E use · F buggy · G glide', 34, H - 60, 15, '#fff6e0', 600);
   text('Mouse drag: look · wheel: zoom · M map · H help · N sound', 34, H - 36, 14, 'rgba(255,246,224,0.8)', 600);
+  if (S.gliding) { // wind stamina bar under the compass
+    panel(W / 2 - 130, 108, 260, 30, 0.62);
+    text(S.inThermal ? 'THERMAL LIFT ↑' : 'WIND', W / 2 - 112, 128, 13.5, '#ffd98a', 800);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.beginPath(); ctx.roundRect(W / 2 - 30, 116, 140, 12, 6); ctx.fill();
+    ctx.fillStyle = S.inThermal ? '#7fe0a8' : '#ffb84e';
+    ctx.beginPath(); ctx.roundRect(W / 2 - 30, 116, 140 * (S.windStamina / 100), 12, 6); ctx.fill();
+  }
   // District banner.
   if (S.bannerT > 0) {
     const alpha = Math.min(1, S.bannerT);
@@ -915,20 +1067,21 @@ function drawMapOverlay() {
   panel(W / 2 - r - 26, H / 2 - r - 58, r * 2 + 52, r * 2 + 116, 0.92);
   text('EMBERFALL VALE — MAP', W / 2, H / 2 - r - 22, 27, '#ffe9b8', 800, 'center', 'Georgia, serif');
   drawMinimap(W / 2, H / 2 + 6, r, true);
-  text('◆ quest route · ◆ sun shards · ▲ you · ● your buggy · M to close', W / 2, H / 2 + r + 44, 16, 'rgba(255,246,224,0.9)', 600, 'center');
+  text('— quest route · ◎ 12 sky rings · ✦ 8 landmarks · C contract · ▲ you · M to close', W / 2, H / 2 + r + 44, 16, 'rgba(255,246,224,0.95)', 700, 'center');
 }
 
 function drawHelp() {
   ctx.fillStyle = 'rgba(18,24,20,0.66)';
   ctx.fillRect(0, 0, W, H);
-  const w = 640, h = 520, x = W / 2 - w / 2, y = H / 2 - h / 2;
+  const w = 660, h = 570, x = W / 2 - w / 2, y = H / 2 - h / 2;
   panel(x, y, w, h, 0.94);
   text('EMBERFALL VALE', W / 2, y + 52, 34, '#ffe9b8', 800, 'center', 'Georgia, serif');
-  text('Cross the vale on foot or by buggy. Five districts, one fading light.', W / 2, y + 82, 16.5, '#fff6e0', 600, 'center', 'Georgia, serif');
+  text('Foot, buggy or Emberwing: 6 districts, 12 sky rings, 9 contracts, 8 landmarks.', W / 2, y + 82, 16.5, '#fff6e0', 600, 'center', 'Georgia, serif');
   const lines = [
     ['W / S', 'walk · drive / reverse'], ['A / D', 'turn · steer'],
     ['SHIFT', 'sprint (lvl 2) · turbo buggy (lvl 3)'], ['SPACE', 'jump · handbrake drift'],
     ['E', 'talk, light lanterns, wake the beacon'], ['F', 'enter / leave the buggy'],
+    ['G', 'unfurl the Emberwing and glide · sail on the buggy'],
     ['Mouse', 'drag to look around · wheel to zoom'], ['M / H / N', 'map · help · sound'],
   ];
   lines.forEach(([k, v], i) => {
@@ -961,6 +1114,7 @@ export function draw() {
   drawSky(pal);
   drawGround(pal);
   drawBeacon();
+  drawSkyRingsThermalsAndRoute();
   drawEntities();
   if (pal.dark > 0.02) {
     ctx.fillStyle = `rgba(16,24,54,${pal.dark * 0.55})`;

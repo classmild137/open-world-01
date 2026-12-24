@@ -2,7 +2,7 @@
 // screenshot presets (?shot=cover|market|map|win) that stage real gameplay
 // moments for the dossier, and a small test hook for headless self-checks.
 
-import { S, update, setKey, interact, toggleVehicle } from './sim.js';
+import { S, update, setKey, interact, toggleVehicle, toggleGlide } from './sim.js';
 import { initRender, draw } from './render.js';
 import { initAudio, toggleSound } from './audio.js';
 
@@ -29,6 +29,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyN') { const on = toggleSound(); S.toast = on ? 'Sound on' : 'Sound off'; S.toastT = 2; }
   if (e.code === 'KeyE') interact();
   if (e.code === 'KeyF') toggleVehicle();
+  if (e.code === 'KeyG') toggleGlide();
 });
 addEventListener('keyup', (e) => setKey(e.code, false));
 
@@ -57,19 +58,26 @@ addEventListener('wheel', (e) => {
 function stageShot(name) {
   S.demo = true; S.staged = true; // staged cruise/stand, world stays alive
   if (name === 'cover') {
-    // Golden hour on the south road, buggy at speed toward the Sunspire,
-    // beacon ahead, race quest on the tracker, minimap route glowing.
-    S.quest = 4; S.raceT = 58; S.level = 4; S.xp = 220; S.coins = 186; S.shards = 11;
+    // Golden hour, gliding the Emberwing through a sky ring on the south
+    // road run toward the Sunspire; buggy waiting below, race quest and
+    // contract on the tracker, minimap route + rings glowing.
+    S.quest = 4; S.raceT = 58; S.level = 4; S.xp = 220; S.coins = 211; S.shards = 11;
+    S.contract = 7; S.contractsDone = 7;
+    S.ringsClaimed = new Set([0, 1]);
+    S.landmarksFound = new Set([0, 1, 3, 6]);
     S.dayT = 0.715;
-    S.driving = true;
-    S.buggy.x = -260; S.buggy.y = 1240; S.buggy.angle = 0; S.buggy.speed = 390;
-    S.player.x = -260; S.player.y = 1240; S.player.angle = 0;
-    S.cam.yaw = 0; S.cam.dist = 430; S.cam.pitch = 0.3;
+    S.driving = false; S.gliding = true; S.windStamina = 82;
+    S.player.x = -430; S.player.y = 1235; S.player.z = 268; S.player.angle = 0;
+    S.buggy.x = 330; S.buggy.y = 1335; S.buggy.angle = 0.15; S.sailUp = true;
+    S.cam.yaw = 0; S.cam.dist = 500; S.cam.pitch = 0.3;
     S.district = 'Emberfall Vale'; S.banner = ''; S.bannerT = 0;
+    S.toast = 'Sky ring 2/12 — South Road Run! +25 coins'; S.toastT = 6;
   } else if (name === 'market') {
     // On foot in Lantern Market at midday: stalls, neighbours, shards,
     // the market arch and the shard quest in progress.
     S.quest = 1; S.questProgress = 1; S.level = 2; S.xp = 60; S.coins = 74; S.shards = 4;
+    S.contract = 1; S.contractsDone = 1; S.ringsClaimed = new Set([0]);
+    S.landmarksFound = new Set([1, 6]);
     S.dayT = 0.46;
     S.driving = false;
     S.player.x = -150; S.player.y = 425; S.player.angle = -0.88;
@@ -81,6 +89,8 @@ function stageShot(name) {
   } else if (name === 'map') {
     // The full vale map over a dusk drive through Pinewatch pines.
     S.quest = 3; S.questProgress = 1; S.level = 3; S.xp = 140; S.coins = 142; S.shards = 8;
+    S.contract = 5; S.contractsDone = 5; S.ringsClaimed = new Set([0, 1, 4]);
+    S.landmarksFound = new Set([0, 1, 3, 5, 6]);
     S.dayT = 0.68;
     for (const l of S.world.lanterns) if (l.quest && l.x < -1200) l.lit = true;
     S.driving = true;
@@ -91,8 +101,11 @@ function stageShot(name) {
     S.district = 'Pinewatch'; S.bannerT = 0;
   } else if (name === 'win') {
     // Dusk at the Sunspire: beacon lit, fireworks, victory card, free roam.
-    S.quest = 6; S.won = true; S.winT = 1.2;
+    S.quest = 6; S.won = true; S.winT = 15; // card dismissed: show the world
     S.level = 5; S.xp = 300; S.coins = 402; S.shards = 17;
+    S.contract = 8; S.contractsDone = 8; S.ringsClaimed = new Set([0, 1, 2, 3, 4, 5, 6]);
+    S.landmarksFound = new Set([0, 1, 2, 3, 4, 5, 6]);
+    S.toast = 'Discovered: The Great Sunspire (7/8) — older than every road'; S.toastT = 8;
     S.dayT = 0.79;
     S.driving = false;
     S.player.x = 760; S.player.y = 1245; S.player.angle = -0.32;
@@ -115,7 +128,10 @@ window.__vale = {
     return {
       quest: S.quest, won: S.won, shards: S.shards, coins: S.coins,
       level: S.level, driving: S.driving, district: S.district, demo: S.demo,
-      x: Math.round(S.player.x), y: Math.round(S.player.y),
+      gliding: S.gliding, sailUp: S.sailUp, rings: S.ringsClaimed.size,
+      contract: S.contract, contractsDone: S.contractsDone,
+      landmarks: S.landmarksFound.size, windStamina: Math.round(S.windStamina),
+      x: Math.round(S.player.x), y: Math.round(S.player.y), z: Math.round(S.player.z),
     };
   },
   fastForward(seconds) {
