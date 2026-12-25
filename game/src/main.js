@@ -1,6 +1,7 @@
 // Emberfall Vale — entry point: input (keyboard + mouse), the game loop,
 // screenshot presets (?shot=cover|market|map|win) that stage real gameplay
 // moments for the dossier, and a small test hook for headless self-checks.
+// Foot, buggy, Emberwing glide and sailboat, with Ember the fox aboard.
 
 import { S, update, setKey, interact, toggleVehicle, toggleGlide } from './sim.js';
 import { initRender, draw } from './render.js';
@@ -56,66 +57,101 @@ addEventListener('wheel', (e) => {
 
 // ---- screenshot presets: stage the game itself, no compositing ----
 function stageShot(name) {
-  S.demo = true; S.staged = true; // staged cruise/stand, world stays alive
+  S.demo = true; S.staged = true; // staged cast, world stays alive
+  // Park traffic out of frame; one red buggy adds depth where wanted.
+  S.traffic.forEach((car, i) => { car.x = -1600 + i * 60; car.y = 1600; car.angle = 0; });
+  S.balloon.angle = 2.25; S.balloon.x = -660; S.balloon.y = -260; S.balloon.z = 640;
   if (name === 'cover') {
-    // Golden hour, gliding the Emberwing through a sky ring on the south
-    // road run toward the Sunspire; buggy waiting below, race quest and
-    // contract on the tracker, minimap route + rings glowing.
-    S.quest = 4; S.raceT = 58; S.level = 4; S.xp = 220; S.coins = 211; S.shards = 11;
+    // Golden hour over Lake Mirror: gliding the Emberwing toward a sky
+    // ring, sailboat + Ember below, sail buggy on the shore road, market
+    // arch and Sunspire beacon on the horizon — every way to cross.
+    S.quest = 4; S.raceT = 58; S.level = 4; S.xp = 220; S.coins = 264; S.shards = 12;
     S.contract = 7; S.contractsDone = 7;
-    S.ringsClaimed = new Set([0, 1]);
-    S.landmarksFound = new Set([0, 1, 3, 6]);
-    S.dayT = 0.715;
-    S.driving = false; S.gliding = true; S.windStamina = 82;
-    S.player.x = -430; S.player.y = 1235; S.player.z = 268; S.player.angle = 0;
-    S.buggy.x = 330; S.buggy.y = 1335; S.buggy.angle = 0.15; S.sailUp = true;
-    S.cam.yaw = 0; S.cam.dist = 500; S.cam.pitch = 0.3;
-    S.district = 'Emberfall Vale'; S.banner = ''; S.bannerT = 0;
-    S.toast = 'Sky ring 2/12 — South Road Run! +25 coins'; S.toastT = 6;
+    S.ringsClaimed = new Set([0, 1, 4, 5]);
+    S.landmarksFound = new Set([0, 1, 3, 5]);
+    S.cachesDug = new Set([0, 1, 5]);
+    S.lanternsLit = new Set([0, 4]);
+    S.upgrades = new Set(['wing2', 'boots']);
+    S.dayT = 0.705;
+    S.driving = false; S.sailing = false; S.gliding = true; S.windStamina = 84;
+    S.player.x = -790; S.player.y = -170; S.player.z = 295; S.player.angle = 0.3;
+    S.boat.x = -525; S.boat.y = -295; S.boat.angle = 0.15; S.boat.speed = 240;
+    S.fox.x = S.boat.x; S.fox.y = S.boat.y; S.fox.angle = 0.15;
+    S.buggy.x = -215; S.buggy.y = -28; S.buggy.angle = 0.85; S.sailUp = true;
+    S.cam.yaw = 0.3; S.cam.dist = 470; S.cam.pitch = 0.36;
+    S.district = 'Lake Mirror'; S.banner = ''; S.bannerT = 0;
+    S.toast = 'Sky ring 6/12 — Lake Crossing! +25 coins'; S.toastT = 6;
+    S.traffic[0].x = 120; S.traffic[0].y = 90; S.traffic[0].angle = -2.2;
+    const fen = S.neighbours.find((n) => n.name === 'Fen');
+    if (fen) { fen.x = -150; fen.y = -85; fen.angle = 2.6; fen.wait = 9; }
   } else if (name === 'market') {
-    // On foot in Lantern Market at midday: stalls, neighbours, shards,
-    // the market arch and the shard quest in progress.
-    S.quest = 1; S.questProgress = 1; S.level = 2; S.xp = 60; S.coins = 74; S.shards = 4;
+    // On foot in Lantern Market, turned to camera: Ember at heel, Suki
+    // and Bram, upgrade stall, signpost, buggy parked, arch behind.
+    S.quest = 1; S.questProgress = 1; S.level = 2; S.xp = 60; S.coins = 164; S.shards = 4;
     S.contract = 1; S.contractsDone = 1; S.ringsClaimed = new Set([0]);
     S.landmarksFound = new Set([1, 6]);
+    S.cachesDug = new Set([1]); S.lanternsLit = new Set([4]);
+    S.upgrades = new Set(['boots']);
     S.dayT = 0.46;
-    S.driving = false;
-    S.player.x = -150; S.player.y = 425; S.player.angle = -0.88;
-    S.buggy.x = 55; S.buggy.y = 475; S.buggy.angle = -0.7;
-    S.cam.yaw = -0.88; S.cam.dist = 300; S.cam.pitch = 0.34;
-    S.district = 'Lantern Market'; S.banner = 'Lantern Market';
-    S.bannerSub = 'a hundred stalls, a thousand lanterns'; S.bannerT = 0;
-    S.greeting = 'Suki: "Sun shards fetch a good price, traveller!"'; S.greetingT = 6;
+    S.driving = false; S.sailing = false; S.gliding = false;
+    S.player.x = -140; S.player.y = 440; S.player.angle = 1.95;
+    S.fox.x = -255; S.fox.y = 468; S.fox.angle = 1.9;
+    S.buggy.x = 165; S.buggy.y = 525; S.buggy.angle = -0.9; S.sailUp = false;
+    S.boat.x = -300; S.boat.y = -205; S.boat.angle = -1.57;
+    const suki = S.neighbours.find((n) => n.name === 'Suki');
+    if (suki) { suki.x = -285; suki.y = 352; suki.angle = 2.3; suki.wait = 9; }
+    const bram = S.neighbours.find((n) => n.name === 'Bram');
+    if (bram) { bram.x = -238; bram.y = 398; bram.angle = 1.2; bram.wait = 9; }
+    S.cam.yaw = -0.95; S.cam.dist = 325; S.cam.pitch = 0.32;
+    S.district = 'Lantern Market'; S.banner = ''; S.bannerT = 0;
+    S.greeting = 'Suki: "Ember found another cache, traveller!"'; S.greetingT = 6;
+    S.toast = 'Ember dug up the market cache! (1/6) +45 coins'; S.toastT = 6;
   } else if (name === 'map') {
-    // The full vale map over a dusk drive through Pinewatch pines.
-    S.quest = 3; S.questProgress = 1; S.level = 3; S.xp = 140; S.coins = 142; S.shards = 8;
+    // The full vale map: districts, river, fields, tour gates, boat.
+    S.quest = 3; S.questProgress = 1; S.level = 3; S.xp = 140; S.coins = 198; S.shards = 8;
     S.contract = 5; S.contractsDone = 5; S.ringsClaimed = new Set([0, 1, 4]);
     S.landmarksFound = new Set([0, 1, 3, 5, 6]);
-    S.dayT = 0.68;
+    S.cachesDug = new Set([0, 1]); S.lanternsLit = new Set([0, 4]);
+    S.upgrades = new Set(['boots', 'wing2']);
+    S.tour.best = 88;
+    S.dayT = 0.62;
     for (const l of S.world.lanterns) if (l.quest && l.x < -1200) l.lit = true;
-    S.driving = true;
-    S.buggy.x = -260; S.buggy.y = -230; S.buggy.angle = -2.35; S.buggy.speed = 300;
-    S.player.x = -260; S.player.y = -230; S.player.angle = -2.35;
-    S.cam.yaw = -2.35; S.cam.dist = 420;
+    S.driving = true; S.sailing = false; S.gliding = false;
+    S.buggy.x = -720; S.buggy.y = -540; S.buggy.angle = -2.5; S.buggy.speed = 320;
+    S.player.x = -720; S.player.y = -540; S.player.angle = -2.5;
+    S.fox.x = -720; S.fox.y = -540; S.fox.angle = -2.5;
+    S.boat.x = -440; S.boat.y = -520; S.boat.angle = 0.4;
+    S.cam.yaw = -2.5; S.cam.dist = 420;
     S.mapOpen = true;
     S.district = 'Pinewatch'; S.bannerT = 0;
   } else if (name === 'win') {
-    // Dusk at the Sunspire: beacon lit, fireworks, victory card, free roam.
-    S.quest = 6; S.won = true; S.winT = 15; // card dismissed: show the world
-    S.level = 5; S.xp = 300; S.coins = 402; S.shards = 17;
+    // Dusk Grand Tour: buggy + Ember through gate 3 toward the lit
+    // Sunspire, sail up, fireworks, free roam after the beacon.
+    S.quest = 6; S.won = true; S.winT = 15;
+    S.level = 5; S.xp = 300; S.coins = 486; S.shards = 17;
     S.contract = 8; S.contractsDone = 8; S.ringsClaimed = new Set([0, 1, 2, 3, 4, 5, 6]);
     S.landmarksFound = new Set([0, 1, 2, 3, 4, 5, 6]);
-    S.toast = 'Discovered: The Great Sunspire (7/8) — older than every road'; S.toastT = 8;
-    S.dayT = 0.79;
-    S.driving = false;
-    S.player.x = 760; S.player.y = 1245; S.player.angle = -0.32;
-    S.buggy.x = 625; S.buggy.y = 1290; S.buggy.angle = -0.3;
-    S.cam.yaw = -0.32; S.cam.dist = 470; S.cam.pitch = 0.36;
+    S.cachesDug = new Set([0, 1, 2, 4, 5]); S.lanternsLit = new Set([0, 1, 2, 3, 4]);
+    S.upgrades = new Set(['wing2', 'turbo2', 'boots', 'foxbell']);
+    S.tour.active = true; S.tour.gate = 2; S.tour.time = 31; S.tour.best = 88;
+    S.toast = 'Gate 2/8 · 0:31 — next: Ruins approach'; S.toastT = 8;
+    S.dayT = 0.755;
+    S.driving = true; S.sailing = false; S.gliding = false; S.sailUp = true;
+    S.buggy.x = 712; S.buggy.y = 780; S.buggy.angle = 0.53; S.buggy.speed = 505;
+    S.player.x = 712; S.player.y = 780; S.player.angle = 0.53;
+    S.fox.x = 712; S.fox.y = 780; S.fox.angle = 0.53;
+    S.boat.x = -300; S.boat.y = -205; S.boat.angle = -1.57;
+    S.cam.yaw = 0.2; S.cam.dist = 465; S.cam.pitch = 0.33;
     S.district = 'Sunspire Ruins'; S.bannerT = 0;
-    for (let i = 0; i < 6; i++)
+    for (let i = 0; i < 7; i++)
       S.fireworks.push({
-        x: 1150 + (i - 2.5) * 230, y: 980 + (i % 3) * 80, z: 400,
-        vz: 0, hue: i * 58, burst: true, life: 1.05,
+        x: 1150 + (i - 3) * 210, y: 900 + (i % 3) * 90, z: 430,
+        vz: 0, hue: i * 52, burst: true, life: 1.05,
+      });
+    for (let i = 0; i < 26; i++)
+      S.particles.push({
+        x: 712 - Math.cos(0.53) * (40 + i * 7), y: 780 - Math.sin(0.53) * (40 + i * 7),
+        z: 14 + (i % 5) * 7, vx: 0, vy: 0, vz: 20, life: 0.8, colour: '#d9c48f',
       });
   }
 }
@@ -130,6 +166,9 @@ window.__vale = {
       level: S.level, driving: S.driving, district: S.district, demo: S.demo,
       gliding: S.gliding, sailUp: S.sailUp, rings: S.ringsClaimed.size,
       contract: S.contract, contractsDone: S.contractsDone,
+      caches: S.cachesDug.size, lanterns: S.lanternsLit.size, sailing: S.sailing,
+      tourActive: S.tour.active, tourGate: S.tour.gate, tourBest: Math.round(S.tour.best),
+      upgrades: S.upgrades.size, foxX: Math.round(S.fox.x), foxY: Math.round(S.fox.y),
       landmarks: S.landmarksFound.size, windStamina: Math.round(S.windStamina),
       x: Math.round(S.player.x), y: Math.round(S.player.y), z: Math.round(S.player.z),
     };

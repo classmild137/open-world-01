@@ -1,12 +1,13 @@
 // Emberfall Vale — renderer. A hand-written perspective projector paints the
-// vale on a 2D canvas: sky and mountains, tiled meadow ground, roads, then
-// every building, tree, neighbour and buggy sorted far-to-near. The HUD,
-// minimap, full map, help and victory card are drawn here too, so a
-// screenshot always shows the whole game: map, character, route, landmarks,
-// task and vehicle.
+// vale on a 2D canvas: sky and snow peaks, fields, river and lake, roads,
+// then every building, tree, neighbour, fox, boat and buggy sorted
+// far-to-near. The HUD, minimap, full map, help and victory card are drawn
+// here too, so a screenshot always shows the whole game: map, character,
+// route, landmarks, task and vehicle.
 
 import { DISTRICTS, ROADS, QUESTS } from './world.js';
-import { S, questTarget, contractTarget, SKY_RINGS, THERMALS, CONTRACTS, LANDMARKS } from './sim.js';
+import { S, questTarget, contractTarget, SKY_RINGS, THERMALS, CONTRACTS, LANDMARKS,
+  EMBER_CACHES, REGATTA_LANTERNS, CHECKPOINT_GATES, UPGRADES, formatRaceTime } from './sim.js';
 
 let ctx, W, H;
 export function initRender(canvas) {
@@ -116,42 +117,61 @@ function drawSky(pal) {
     ctx.beginPath(); ctx.arc(mx + 9, my - 5, 17, 0, 6.29); ctx.fill();
   }
   // Clouds drift slowly, tinted by the hour.
-  ctx.fillStyle = S.dayT > 0.66 && S.dayT < 0.84 ? 'rgba(255,190,150,0.75)' : 'rgba(255,255,255,0.82)';
+  ctx.fillStyle = S.dayT > 0.66 && S.dayT < 0.84 ? 'rgba(255,190,150,0.55)' : 'rgba(255,255,255,0.62)';
   for (let i = 0; i < 9; i++) {
     const cx = (((i * 331 + S.time * 7 - S.cam.yaw * 420) % (W + 420)) + W + 420) % (W + 420) - 210;
     const cy = 36 + (i * 53) % Math.max(70, horizon * 0.55);
-    const cw = 90 + (i % 4) * 34;
+    const cw = 62 + (i % 4) * 24;
     for (const [ox, oy, r] of [[0, 0, 0.32], [-0.34, 0.08, 0.24], [0.34, 0.08, 0.26], [0.1, -0.12, 0.24]]) {
       ctx.beginPath();
       ctx.ellipse(cx + ox * cw, cy + oy * cw, r * cw, r * cw * 0.52, 0, 0, 6.29);
       ctx.fill();
     }
   }
-  // Two mountain ridges ring the vale, snow on the far one.
-  for (const [base, amp, colour, snow] of [[horizon + 26, 120, shade(pal.mid[0] === '#' ? pal.mid : '#7a8fb0', 0.9), true], [horizon + 44, 74, '#5d7a68', false]]) {
+  // Two mountain ridges ring the vale; white snow caps on the far peaks.
+  for (const [base, amp, colour, snow] of [[horizon + 24, 132, '#6d84a8', true], [horizon + 46, 78, '#55755f', false]]) {
+    const peaks = [];
     ctx.beginPath();
     ctx.moveTo(0, base);
-    for (let x = 0; x <= W; x += 26) {
+    for (let x = 0; x <= W; x += 22) {
       const a = S.cam.yaw + (x / W - 0.5) * 1.5;
-      const peak = Math.abs(Math.sin(a * 7.3)) * 0.7 + Math.abs(Math.sin(a * 17.7 + 2)) * 0.3;
-      ctx.lineTo(x, base - peak * amp);
-      if (snow && peak > 0.82) { ctx.lineTo(x + 7, base - peak * amp + 13); ctx.lineTo(x + 14, base - peak * amp + 2); }
+      const peak = Math.abs(Math.sin(a * 7.3)) * 0.72 + Math.abs(Math.sin(a * 17.7 + 2)) * 0.28;
+      const y = base - peak * amp;
+      ctx.lineTo(x, y);
+      if (snow && peak > 0.78) peaks.push([x, y, peak]);
     }
     ctx.lineTo(W, base); ctx.closePath();
     ctx.fillStyle = colour; ctx.fill();
+    ctx.fillStyle = 'rgba(248,250,255,0.92)';
+    for (const [x, y, peak] of peaks) {
+      const wCap = 10 + peak * 12;
+      poly([{ x: x - wCap, y: y + wCap * 0.95 }, { x, y }, { x: x + wCap, y: y + wCap * 0.95 },
+        { x: x + wCap * 0.4, y: y + wCap * 0.7 }, { x, y: y + wCap * 1.05 }, { x: x - wCap * 0.4, y: y + wCap * 0.7 }],
+        'rgba(248,250,255,0.92)');
+    }
   }
 }
 
 // ---- ground tiles, lake, roads ----
+const FIELDS = [ // crop fields: striped rectangles between the roads
+  { x: 300, y: 760, w: 520, d: 330, c: '#c9b458' }, { x: -760, y: 300, w: 460, d: 320, c: '#8fae4e' },
+  { x: 620, y: -420, w: 480, d: 300, c: '#b7a04e' }, { x: -240, y: -1420, w: 620, d: 300, c: '#94b356' },
+  { x: -1420, y: -240, w: 340, d: 520, c: '#a8b45c' },
+];
+const RIVER = [[-40, -470], [300, -640], [640, -820], [920, -980], [1150, -1050]];
 function tileColour(x, y, checker) {
   const lakeD = Math.hypot((x + 300) / 1.25, y + 420);
-  if (lakeD < 300) return checker ? '#6faec6' : '#7fbcd2';
-  if (lakeD < 345) return '#d9c48f'; // sandy shore
+  if (lakeD < 300) return checker ? '#6faec6' : '#79b8ce';
+  if (lakeD < 348) return '#dcc691'; // sandy shore
+  if (x < -1520 && y > 620) return checker ? '#5f9db8' : '#68a8c2'; // Emberport sea
+  if (x < -1580 && y > 560) return '#dcc691';
   for (const d of DISTRICTS) {
     if (d.id === 'lake') continue;
-    if (Math.hypot(x - d.x, y - d.y) < d.r) return checker ? shade(d.ground, 0.94) : d.ground;
+    if (Math.hypot(x - d.x, y - d.y) < d.r) return checker ? shade(d.ground, 0.97) : d.ground;
   }
-  return checker ? '#6f9a5e' : '#7aa868';
+  // Meadow with a whisper of variation, never a checkerboard.
+  const n = Math.sin(x * 0.011 + y * 0.017) * 0.5 + Math.sin(x * 0.003 - y * 0.006) * 0.5;
+  return n > 0.25 ? '#76a464' : n < -0.35 ? '#6b975c' : '#71a060';
 }
 function drawGround(pal) {
   ctx.fillStyle = pal.ground;
@@ -172,6 +192,29 @@ function drawGround(pal) {
   for (const t of tiles) {
     const checker = ((t.x / T + t.y / T) & 1) === 0;
     groundQuad(t.x, t.y, t.x + T, t.y, t.x + T, t.y + T, t.x, t.y + T, tileColour(t.x + 75, t.y + 75, checker));
+  }
+  // Crop fields with furrow stripes, then the river to Crystal Hollow.
+  for (const f of FIELDS) {
+    groundQuad(f.x, f.y, f.x + f.w, f.y, f.x + f.w, f.y + f.d, f.x, f.y + f.d, f.c);
+    for (let i = 1; i < 7; i++) {
+      const fx = f.x + (f.w / 7) * i;
+      groundQuad(fx - 7, f.y, fx + 7, f.y, fx + 7, f.y + f.d, fx - 7, f.y + f.d, 'rgba(90,80,40,0.18)');
+    }
+  }
+  for (let i = 0; i + 1 < RIVER.length; i++) {
+    const [ax, ay] = RIVER[i], [bx, by] = RIVER[i + 1];
+    const len = Math.hypot(bx - ax, by - ay), steps = Math.ceil(len / 80);
+    const nx = (-(by - ay) / len), ny = ((bx - ax) / len);
+    for (let st = 0; st < steps; st++) {
+      const t1 = st / steps, t2 = (st + 1) / steps;
+      const px1 = ax + (bx - ax) * t1, py1 = ay + (by - ay) * t1;
+      const px2 = ax + (bx - ax) * t2, py2 = ay + (by - ay) * t2;
+      groundQuad(px1 + nx * 34, py1 + ny * 34, px2 + nx * 34, py2 + ny * 34,
+        px2 - nx * 34, py2 - ny * 34, px1 - nx * 34, py1 - ny * 34, '#6faec6');
+      if (st % 2 === 0)
+        groundQuad(px1 + nx * 5, py1 + ny * 5, px2 + nx * 5, py2 + ny * 5,
+          px2 - nx * 5, py2 - ny * 5, px1 - nx * 5, py1 - ny * 5, 'rgba(230,248,255,0.65)');
+    }
   }
   // Roads: subdivided ribbons with pale edges and a dashed centre line.
   for (const road of ROADS)
@@ -476,7 +519,66 @@ function drawObject(o) {
         ctx.strokeStyle = '#ffe9b8'; ctx.lineWidth = Math.max(1.6, 4 * s);
         ctx.beginPath(); ctx.ellipse(deck.x, deck.y, 40 * s, 11 * s, 0, 0, 6.29); ctx.stroke();
       }
-      if (o.label && p.depth < 1500) label(o.x, o.y, o.h + 74, o.label);
+      if (o.label && p.depth < 780) label(o.x, o.y, o.h + 74, o.label);
+      break;
+    }
+    case 'mountain': {
+      const peak = project(o.x, o.y, o.h);
+      if (!peak) break;
+      const hw = o.w * 0.62 * s;
+      poly([{ x: p.x - hw, y: p.y }, { x: p.x, y: p.y }, peak], '#7d8aa0');
+      poly([{ x: p.x, y: p.y }, { x: p.x + hw, y: p.y }, peak], '#66758c');
+      const capY = peak.y + o.h * 0.24 * s, capW = hw * 0.26;
+      poly([{ x: peak.x - capW, y: capY }, peak, { x: peak.x + capW, y: capY },
+        { x: peak.x + capW * 0.4, y: capY - 8 * s }, { x: peak.x, y: capY + 6 * s },
+        { x: peak.x - capW * 0.4, y: capY - 8 * s }], '#f4f8ff');
+      break;
+    }
+    case 'signpost': {
+      const top = project(o.x, o.y, o.h);
+      if (!top) break;
+      ctx.strokeStyle = '#6b4a2f'; ctx.lineWidth = Math.max(1.6, 6 * s); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(top.x, top.y); ctx.stroke();
+      for (const [dy, dir, col] of [[0, 1, '#c96f3b'], [22, -1, '#4f7d8c']]) {
+        const bx = top.x, by = top.y + dy * s;
+        poly([{ x: bx, y: by }, { x: bx + dir * 54 * s, y: by + 7 * s },
+          { x: bx + dir * 66 * s, y: by + 13 * s }, { x: bx + dir * 54 * s, y: by + 20 * s },
+          { x: bx, y: by + 20 * s }], col);
+      }
+      if (o.label && p.depth < 620) label(o.x, o.y, o.h + 42, o.label);
+      break;
+    }
+    case 'upgradestall': {
+      shadow(o.x, o.y, o.w * 0.66);
+      drawBox(o, '#f2e3c2', '#7a4a8c', o.h * 0.34);
+      const a1 = project(o.x - o.w * 0.66, o.y + o.d * 0.74, o.h * 0.86);
+      const a2 = project(o.x + o.w * 0.66, o.y + o.d * 0.74, o.h * 0.86);
+      if (a1 && a2) { // striped awning, gold lanterns, gear sign
+        for (let i = 0; i < 6; i++) {
+          const x1 = a1.x + (a2.x - a1.x) * (i / 6), x2 = a1.x + (a2.x - a1.x) * ((i + 1) / 6);
+          ctx.fillStyle = i % 2 ? '#f6ecd8' : '#7a4a8c';
+          ctx.fillRect(x1, a1.y - 4 * s, x2 - x1, 13 * s);
+        }
+        ctx.fillStyle = '#ffb84e';
+        for (let i = 0; i <= 4; i++) {
+          ctx.beginPath(); ctx.arc(a1.x + (a2.x - a1.x) * (i / 4), a1.y + 13 * s, Math.max(1.6, 5 * s), 0, 6.29); ctx.fill();
+        }
+      }
+      if (o.label && p.depth < 900) label(o.x, o.y, o.h + 64, '⚙ UPGRADES · E');
+      break;
+    }
+    case 'jetty': {
+      groundQuad(o.x - o.w / 2, o.y - o.d / 2, o.x + o.w / 2, o.y - o.d / 2,
+        o.x + o.w / 2, o.y + o.d / 2, o.x - o.w / 2, o.y + o.d / 2, '#9a7a52');
+      for (const dz of [-46, 0, 46]) {
+        const post = project(o.x - o.w / 2, o.y + dz, 34);
+        const base = project(o.x - o.w / 2, o.y + dz, 0);
+        if (post && base) {
+          ctx.strokeStyle = '#6b4a2f'; ctx.lineWidth = Math.max(1.4, 5 * s);
+          ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(post.x, post.y); ctx.stroke();
+        }
+      }
+      if (o.label && p.depth < 640) label(o.x, o.y - 30, 92, o.label);
       break;
     }
     case 'flowers': {
@@ -494,8 +596,8 @@ function drawObject(o) {
 
 function label(x, y, z, text) {
   const p = project(x, y, z);
-  if (!p) return;
-  const size = Math.max(11, Math.min(30, 34 * p.s));
+  if (!p || p.depth > 1350) return;
+  const size = Math.max(11, Math.min(23, 30 * p.s));
   ctx.font = `700 ${size}px Georgia, serif`;
   ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(40,30,18,0.55)';
@@ -509,7 +611,7 @@ function label(x, y, z, text) {
 function drawPerson(x, y, z, angle, coat, hat, phase, moving, name, isPlayer) {
   const p = project(x, y, z);
   if (!p) return;
-  const s = p.s, h = 64 * s;
+  const s = p.s, h = 72 * s;
   shadow(x, y, 20);
   const swing = (isPlayer && S.gliding) ? 0 : moving ? Math.sin(phase) * 13 * s : 0;
   ctx.lineCap = 'round';
@@ -530,45 +632,76 @@ function drawPerson(x, y, z, angle, coat, hat, phase, moving, name, isPlayer) {
   ctx.moveTo(p.x - 10 * s, p.y - h * 0.74); ctx.lineTo(p.x - 16 * s - swing * 0.8, p.y - h * 0.44);
   ctx.moveTo(p.x + 10 * s, p.y - h * 0.74); ctx.lineTo(p.x + 16 * s + swing * 0.8, p.y - h * 0.44);
   ctx.stroke();
-  if (isPlayer) { // backpack + fluttering scarf mark the traveller
-    ctx.fillStyle = '#a8642f';
-    ctx.beginPath(); ctx.roundRect(p.x - 9 * s, p.y - h * 0.76, 18 * s, 20 * s, 4 * s); ctx.fill();
-    ctx.fillStyle = '#e86a2b';
-    const flut = Math.sin(S.time * 7) * 4 * s;
-    poly([{ x: p.x - 6 * s, y: p.y - h * 0.8 }, { x: p.x + 6 * s, y: p.y - h * 0.8 },
-      { x: p.x - 14 * s, y: p.y - h * 0.62 + flut }], '#e86a2b');
+  // Facing the camera? Then show a face and coat front; else the backpack.
+  const facing = Math.cos(angle - (S.cam.yaw + Math.PI));
+  if (facing > 0.18) {
+    ctx.strokeStyle = 'rgba(255,246,224,0.85)'; ctx.lineWidth = Math.max(1.2, 2.6 * s);
+    ctx.beginPath(); ctx.moveTo(p.x, p.y - h * 0.78); ctx.lineTo(p.x, p.y - h * 0.4); ctx.stroke();
+    ctx.fillStyle = '#ffd94e';
+    ctx.beginPath(); ctx.arc(p.x, p.y - h * 0.66, Math.max(1.4, 3 * s), 0, 6.29); ctx.fill();
   }
-  if (isPlayer && S.gliding) { // the Emberwing: a swept orange sail overhead
-    const flap = Math.sin(S.time * 5) * 7 * s;
-    poly([
-      { x: p.x - 92 * s, y: p.y - h * 0.98 + flap },
-      { x: p.x - 34 * s, y: p.y - h * 1.22 },
-      { x: p.x, y: p.y - h * 1.34 },
-      { x: p.x + 34 * s, y: p.y - h * 1.22 },
-      { x: p.x + 92 * s, y: p.y - h * 0.98 + flap },
-      { x: p.x + 26 * s, y: p.y - h * 0.9 },
-      { x: p.x - 26 * s, y: p.y - h * 0.9 },
-    ], '#e86a2b');
-    poly([
-      { x: p.x - 92 * s, y: p.y - h * 0.98 + flap },
-      { x: p.x - 34 * s, y: p.y - h * 1.22 },
-      { x: p.x, y: p.y - h * 1.34 },
-      { x: p.x, y: p.y - h * 0.9 },
-      { x: p.x - 26 * s, y: p.y - h * 0.9 },
-    ], '#f28a3c');
-    ctx.strokeStyle = '#8c4a1b'; ctx.lineWidth = Math.max(1.6, 3.4 * s);
+  if (isPlayer) { // scarf + backpack mark the traveller
+    const flut = Math.sin(S.time * 7) * 4 * s;
+    poly([{ x: p.x - 7 * s, y: p.y - h * 0.82 }, { x: p.x + 7 * s, y: p.y - h * 0.82 },
+      { x: p.x + 3 * s, y: p.y - h * 0.7 }, { x: p.x - 15 * s, y: p.y - h * 0.6 + flut }], '#e86a2b');
+    if (facing <= 0.18) {
+      ctx.fillStyle = '#a8642f';
+      ctx.beginPath(); ctx.roundRect(p.x - 9 * s, p.y - h * 0.74, 18 * s, 19 * s, 4 * s); ctx.fill();
+      ctx.fillStyle = '#ffd94e';
+      ctx.beginPath(); ctx.arc(p.x, p.y - h * 0.64, Math.max(1.4, 3.4 * s), 0, 6.29); ctx.fill();
+    }
+  }
+  if (isPlayer && S.gliding) { // the Emberwing: scalloped feather sail
+    const flap = Math.sin(S.time * 5) * 5 * s;
+    const cy = p.y - h * 1.24;
+    for (const dir of [-1, 1]) {
+      // Sail surface: leading edge arcs to the tip, trailing edge scallops.
+      const pts = [{ x: p.x, y: cy - 10 * s }];
+      for (let i = 1; i <= 4; i++)
+        pts.push({ x: p.x + dir * i * 27 * s, y: cy - (10 - i * 2.2) * s + (i > 2 ? flap * (i - 2) * 0.6 : 0) });
+      for (let i = 4; i >= 1; i--)
+        pts.push({ x: p.x + dir * (i * 27 - 13) * s, y: cy + (16 - i * 1.5) * s + (i > 2 ? flap * (i - 2) * 0.6 : 0) });
+      pts.push({ x: p.x, y: cy + 15 * s });
+      poly(pts, dir < 0 ? '#f28a3c' : '#e86a2b');
+      // Feather ribs fanning from the heart to the trailing edge.
+      ctx.strokeStyle = 'rgba(140,74,27,0.75)'; ctx.lineWidth = Math.max(1.2, 2.4 * s); ctx.lineCap = 'round';
+      for (let i = 1; i <= 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(p.x, cy - 8 * s);
+        ctx.quadraticCurveTo(p.x + dir * i * 15 * s, cy + 2 * s,
+          p.x + dir * (i * 27 - 8) * s, cy + (15 - i * 1.5) * s + (i > 2 ? flap * (i - 2) * 0.6 : 0));
+        ctx.stroke();
+      }
+      // Spar along the leading edge.
+      ctx.strokeStyle = '#8c4a1b'; ctx.lineWidth = Math.max(1.8, 4 * s);
+      ctx.beginPath();
+      ctx.moveTo(p.x, cy - 10 * s);
+      ctx.quadraticCurveTo(p.x + dir * 58 * s, cy - 12 * s, p.x + dir * 108 * s, cy - 1 * s + flap);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#ffd94e'; // ember crest at the wing's heart
+    ctx.beginPath(); ctx.arc(p.x, cy - 9 * s, Math.max(2, 5.5 * s), 0, 6.29); ctx.fill();
+    // Harness lines down to the traveller's shoulders.
+    ctx.strokeStyle = 'rgba(90,58,32,0.8)'; ctx.lineWidth = Math.max(1.2, 2.6 * s);
     ctx.beginPath();
-    ctx.moveTo(p.x - 92 * s, p.y - h * 0.98 + flap);
-    ctx.quadraticCurveTo(p.x, p.y - h * 1.42, p.x + 92 * s, p.y - h * 0.98 + flap);
+    ctx.moveTo(p.x - 30 * s, cy + 12 * s); ctx.lineTo(p.x - 9 * s, p.y - h * 0.78);
+    ctx.moveTo(p.x + 30 * s, cy + 12 * s); ctx.lineTo(p.x + 9 * s, p.y - h * 0.78);
     ctx.stroke();
   }
   ctx.fillStyle = '#f2c49b';
   ctx.beginPath(); ctx.arc(p.x, p.y - h * 0.9, 10.5 * s, 0, 6.29); ctx.fill();
+  if (facing > 0.18) { // eyes and a grin when turned to camera
+    ctx.fillStyle = '#3a2c22';
+    ctx.beginPath(); ctx.arc(p.x - 3.6 * s, p.y - h * 0.905, Math.max(0.9, 1.5 * s), 0, 6.29); ctx.fill();
+    ctx.beginPath(); ctx.arc(p.x + 3.6 * s, p.y - h * 0.905, Math.max(0.9, 1.5 * s), 0, 6.29); ctx.fill();
+    ctx.strokeStyle = '#3a2c22'; ctx.lineWidth = Math.max(1, 1.8 * s);
+    ctx.beginPath(); ctx.arc(p.x, p.y - h * 0.875, 3.6 * s, 0.25, Math.PI - 0.25); ctx.stroke();
+  }
   ctx.fillStyle = hat;
   ctx.beginPath(); ctx.ellipse(p.x, p.y - h * 0.97, 15 * s, 4.4 * s, 0, 0, 6.29); ctx.fill();
   ctx.beginPath(); ctx.roundRect(p.x - 8.5 * s, p.y - h * 1.13, 17 * s, 11 * s, 4 * s); ctx.fill();
   if (name && p.depth < 850) {
-    ctx.font = `600 ${Math.max(10, 15 * s)}px system-ui, sans-serif`;
+    ctx.font = `600 ${Math.max(10, Math.min(17, 15 * s))}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(30,24,16,0.55)';
     const w = ctx.measureText(name).width + 12;
@@ -576,7 +709,6 @@ function drawPerson(x, y, z, angle, coat, hat, phase, moving, name, isPlayer) {
     ctx.fillStyle = '#fff6e0';
     ctx.fillText(name, p.x, p.y - h * 1.34 + Math.max(11, 15 * s));
   }
-  void angle;
 }
 
 function drawBuggy(b, colour, withDriver) {
@@ -613,7 +745,7 @@ function drawBuggy(b, colour, withDriver) {
     const w = corner(along, side, 13);
     if (!w) continue;
     ctx.fillStyle = '#2c2c34';
-    ctx.beginPath(); ctx.arc(w.x, w.y, Math.max(2, 10.5 * s), 0, 6.29); ctx.fill();
+    ctx.beginPath(); ctx.arc(w.x, w.y, Math.max(2, 12.5 * s), 0, 6.29); ctx.fill();
     ctx.fillStyle = '#c9ccd4';
     ctx.beginPath(); ctx.arc(w.x, w.y, Math.max(1, 4.2 * s), 0, 6.29); ctx.fill();
   }
@@ -622,6 +754,15 @@ function drawBuggy(b, colour, withDriver) {
     const g = ctx.createRadialGradient(lamp.x, lamp.y, 2, lamp.x, lamp.y, 60 * s);
     g.addColorStop(0, 'rgba(255,233,163,0.8)'); g.addColorStop(1, 'rgba(255,233,163,0)');
     ctx.fillStyle = g; ctx.fillRect(lamp.x - 62 * s, lamp.y - 62 * s, 124 * s, 124 * s);
+  }
+  if (b === S.buggy) { // pennant streaming off the roll bar
+    const pole = corner(-30, -18, 104), poleBase = corner(-30, -18, 58);
+    if (pole && poleBase) {
+      ctx.strokeStyle = '#6b4a2f'; ctx.lineWidth = Math.max(1.4, 3.4 * s);
+      ctx.beginPath(); ctx.moveTo(poleBase.x, poleBase.y); ctx.lineTo(pole.x, pole.y); ctx.stroke();
+      const wave = Math.sin(S.time * 9) * 5 * s;
+      poly([pole, { x: pole.x - 34 * s, y: pole.y + 7 * s + wave }, { x: pole.x, y: pole.y + 15 * s }], '#e86a2b');
+    }
   }
   if (withDriver) {
     const head = corner(-9, 0, 62);
@@ -659,6 +800,174 @@ function drawDeer(d) {
   ctx.moveTo(p.x + 33 * s, p.y - 65 * s); ctx.lineTo(p.x + 28 * s, p.y - 80 * s);
   ctx.moveTo(p.x + 30 * s, p.y - 74 * s); ctx.lineTo(p.x + 22 * s, p.y - 78 * s);
   ctx.stroke();
+}
+
+
+// ---- Ember the fox, sheep, sailboat, race gates, balloon ----
+function drawFox(x, y, angle, riding) {
+  const p = project(x, y, riding ? 40 : 0);
+  if (!p || p.depth > 1700) return;
+  const s = p.s * (riding ? 0.52 : 0.92);
+  if (!riding) shadow(x, y, 24);
+  const trot = riding ? 0 : Math.sin(S.fox.phase) * 7 * s;
+  const wag = Math.sin(S.time * 6) * 6 * s;
+  ctx.lineCap = 'round';
+  // Bushy tail with a white tip, held high.
+  ctx.strokeStyle = '#d96a28'; ctx.lineWidth = Math.max(2.4, 11 * s);
+  ctx.beginPath(); ctx.moveTo(p.x - 20 * s, p.y - 22 * s);
+  ctx.quadraticCurveTo(p.x - 38 * s, p.y - 34 * s + wag, p.x - 42 * s, p.y - 52 * s + wag); ctx.stroke();
+  ctx.strokeStyle = '#fff6e0'; ctx.lineWidth = Math.max(2, 9 * s);
+  ctx.beginPath(); ctx.moveTo(p.x - 40 * s, p.y - 46 * s + wag);
+  ctx.lineTo(p.x - 42 * s, p.y - 54 * s + wag); ctx.stroke();
+  if (!riding) { // trotting legs
+    ctx.strokeStyle = '#a84e1c'; ctx.lineWidth = Math.max(1.8, 5 * s);
+    ctx.beginPath();
+    ctx.moveTo(p.x - 13 * s, p.y - 16 * s); ctx.lineTo(p.x - 13 * s + trot, p.y);
+    ctx.moveTo(p.x + 13 * s, p.y - 16 * s); ctx.lineTo(p.x + 13 * s - trot, p.y);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#e87a30'; // body
+  ctx.beginPath(); ctx.ellipse(p.x, p.y - 24 * s, 24 * s, 13 * s, 0, 0, 6.29); ctx.fill();
+  ctx.fillStyle = '#fff1dc'; // chest
+  ctx.beginPath(); ctx.ellipse(p.x + 14 * s, p.y - 20 * s, 10 * s, 8 * s, 0, 0, 6.29); ctx.fill();
+  // Head: pointed ears, white muzzle, dark nose.
+  const hx = p.x + 26 * s, hy = p.y - 38 * s;
+  poly([{ x: hx - 8 * s, y: hy - 6 * s }, { x: hx - 11 * s, y: hy - 22 * s }, { x: hx - 1 * s, y: hy - 12 * s }], '#d96a28');
+  poly([{ x: hx + 2 * s, y: hy - 11 * s }, { x: hx + 4 * s, y: hy - 24 * s }, { x: hx + 10 * s, y: hy - 10 * s }], '#d96a28');
+  ctx.fillStyle = '#e87a30';
+  ctx.beginPath(); ctx.arc(hx, hy, 11 * s, 0, 6.29); ctx.fill();
+  poly([{ x: hx + 4 * s, y: hy - 4 * s }, { x: hx + 20 * s, y: hy + 3 * s }, { x: hx + 3 * s, y: hy + 8 * s }], '#fff1dc');
+  ctx.fillStyle = '#3a2c22';
+  ctx.beginPath(); ctx.arc(hx + 19 * s, hy + 3 * s, Math.max(1.2, 2.6 * s), 0, 6.29); ctx.fill();
+  ctx.beginPath(); ctx.arc(hx + 3 * s, hy - 3 * s, Math.max(1, 2 * s), 0, 6.29); ctx.fill();
+  ctx.fillStyle = '#2b7a8f'; // teal collar with a gold bell
+  ctx.fillRect(hx - 11 * s, hy + 7 * s, 13 * s, 4.4 * s);
+  ctx.fillStyle = '#ffd94e';
+  ctx.beginPath(); ctx.arc(hx - 3 * s, hy + 14 * s, Math.max(1.2, 3 * s), 0, 6.29); ctx.fill();
+  if (p.depth < 780 && !riding) {
+    ctx.font = `700 ${Math.max(10, Math.min(16, 14 * p.s))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(30,24,16,0.5)';
+    const w = ctx.measureText('Ember').width + 12;
+    ctx.beginPath(); ctx.roundRect(p.x - w / 2, p.y - 84 * s, w, Math.max(15, Math.min(22, 19 * s)), 7); ctx.fill();
+    ctx.fillStyle = '#ffe9b8';
+    ctx.fillText('Ember', p.x, p.y - 84 * s + Math.max(11, Math.min(16, 14 * s)));
+  }
+  void angle;
+}
+
+function drawSheep(sh) {
+  const p = project(sh.x, sh.y, 0);
+  if (!p || p.depth > 1500) return;
+  const s = p.s;
+  shadow(sh.x, sh.y, 26);
+  ctx.strokeStyle = '#5a4632'; ctx.lineWidth = Math.max(1.4, 4 * s); ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(p.x - 12 * s, p.y - 14 * s); ctx.lineTo(p.x - 12 * s, p.y);
+  ctx.moveTo(p.x + 12 * s, p.y - 14 * s); ctx.lineTo(p.x + 12 * s, p.y);
+  ctx.stroke();
+  ctx.fillStyle = '#f6f1e4'; // woolly cloud body
+  for (const [ox, oy, r] of [[-14, -24, 13], [0, -30, 16], [14, -24, 13], [0, -20, 15]]) {
+    ctx.beginPath(); ctx.arc(p.x + ox * s, p.y + oy * s, r * s, 0, 6.29); ctx.fill();
+  }
+  ctx.fillStyle = '#4a3a30';
+  ctx.beginPath(); ctx.ellipse(p.x + 26 * s, p.y - 28 * s, 7 * s, 6 * s, 0.3, 0, 6.29); ctx.fill();
+}
+
+function drawSailboat() {
+  const b = S.boat;
+  const p = project(b.x, b.y, 0);
+  if (!p) return;
+  const s = p.s;
+  const ca = Math.cos(b.angle), sa = Math.sin(b.angle);
+  const corner = (along, side, z) => project(b.x + ca * along - sa * side, b.y + sa * along + ca * side, z);
+  // Wake foam trailing the hull.
+  ctx.strokeStyle = 'rgba(235,248,255,0.75)'; ctx.lineWidth = Math.max(1.6, 5 * s);
+  for (const side of [-16, 16]) {
+    const w1 = corner(-46, side, 2), w2 = corner(-118, side * 2.1, 2);
+    if (w1 && w2) { ctx.beginPath(); ctx.moveTo(w1.x, w1.y); ctx.lineTo(w2.x, w2.y); ctx.stroke(); }
+  }
+  const hull = [corner(-52, -22, 10), corner(58, 0, 14), corner(-52, 22, 10), corner(-40, 0, 30)];
+  if (hull.every(Boolean)) {
+    poly([hull[0], hull[1], hull[3]], '#8c4a3c');
+    poly([hull[1], hull[2], hull[3]], '#a85a44');
+    poly([hull[0], hull[3], hull[2]], '#c96f3b');
+  }
+  const mastTop = corner(2, 0, 168), mastBase = corner(2, 0, 28);
+  const boom = corner(-50, 0, 42), jib = corner(52, 0, 34);
+  if (mastTop && mastBase && boom && jib) {
+    const heel = S.boat.heel * 22 * s;
+    poly([mastTop, mastBase, { x: boom.x, y: boom.y }], '#fbf4e2'); // mainsail
+    poly([mastTop, { x: jib.x + heel, y: jib.y }, mastBase], '#f2dfba'); // jib
+    // Ember emblem on the mainsail.
+    const ex = (mastTop.x + mastBase.x + boom.x) / 3, ey = (mastTop.y + mastBase.y + boom.y) / 3;
+    ctx.fillStyle = '#e86a2b';
+    ctx.beginPath(); ctx.arc(ex, ey, Math.max(2.4, 11 * s), 0, 6.29); ctx.fill();
+    ctx.fillStyle = '#ffd94e';
+    ctx.beginPath(); ctx.arc(ex, ey - 3 * s, Math.max(1.4, 5.5 * s), 0, 6.29); ctx.fill();
+    ctx.strokeStyle = '#6b4a2f'; ctx.lineWidth = Math.max(1.6, 4.4 * s);
+    ctx.beginPath(); ctx.moveTo(mastBase.x, mastBase.y); ctx.lineTo(mastTop.x, mastTop.y); ctx.stroke();
+    // Pennant at the masthead.
+    const wave = Math.sin(S.time * 8) * 4 * s;
+    poly([mastTop, { x: mastTop.x - 30 * s, y: mastTop.y + 6 * s + wave },
+      { x: mastTop.x, y: mastTop.y + 13 * s }], '#2b8a8f');
+  }
+  if (S.sailing) drawPerson(b.x, b.y, 30, b.angle, '#2b7a8f', '#e86a2b', 0, false, null, false);
+}
+
+function drawCheckpointGate(gate, i) {
+  const p = project(gate.x, gate.y, 0);
+  if (!p || p.depth > 2100) return;
+  const s = p.s;
+  const isNext = S.tour.active && S.tour.gate === i;
+  const isStart = i === 0;
+  // Posts either side of the road, chequered banner between.
+  const dir = i + 1 < CHECKPOINT_GATES.length
+    ? Math.atan2(CHECKPOINT_GATES[i + 1].y - gate.y, CHECKPOINT_GATES[i + 1].x - gate.x)
+    : Math.atan2(gate.y - CHECKPOINT_GATES[i - 1].y, gate.x - CHECKPOINT_GATES[i - 1].x);
+  const px = Math.cos(dir + 1.57), py = Math.sin(dir + 1.57);
+  const tops = [];
+  for (const side of [-62, 62]) {
+    const bx = gate.x + px * side, by = gate.y + py * side;
+    const base = project(bx, by, 0), top = project(bx, by, 118);
+    if (!base || !top) return;
+    tops.push(top);
+    ctx.strokeStyle = isNext ? '#ffd94e' : '#8a6a42';
+    ctx.lineWidth = Math.max(2, 8 * s); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(top.x, top.y); ctx.stroke();
+    ctx.fillStyle = isNext ? '#ffd94e' : '#e86a2b';
+    ctx.beginPath(); ctx.arc(top.x, top.y, Math.max(2.4, 7 * s), 0, 6.29); ctx.fill();
+  }
+  const [l, r] = tops;
+  const bannerH = Math.max(6, Math.min(30, 20 * s));
+  for (let c = 0; c < 8; c++) {
+    const x1 = l.x + (r.x - l.x) * (c / 8), x2 = l.x + (r.x - l.x) * ((c + 1) / 8);
+    const y1 = l.y + (r.y - l.y) * (c / 8), y2 = l.y + (r.y - l.y) * ((c + 1) / 8);
+    poly([{ x: x1, y: y1 }, { x: x2, y: y2 }, { x: x2, y: y2 + bannerH }, { x: x1, y: y1 + bannerH }],
+      c % 2 ? '#2c2c34' : '#f6ecd8');
+  }
+  if ((isNext && p.depth < 1100) || (isStart && !S.tour.active && p.depth < 720))
+    label(gate.x, gate.y, 168, isStart && !S.tour.active ? '🏁 GRAND TOUR · drive through' : `🏁 GATE ${i + 1}/8`);
+}
+
+function drawBalloon() {
+  const p = project(S.balloon.x, S.balloon.y, S.balloon.z);
+  if (!p || p.depth > 3200) return;
+  const s = p.s, r = Math.max(9, 74 * s);
+  const stripes = ['#c94f6d', '#f2c14e', '#2b8a8f', '#e86a2b', '#6b5b95'];
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = stripes[i];
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, r * (1 - Math.abs(i - 2) * 0.24), r * 1.12, 0, 0, 6.29);
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#6b4a2f'; ctx.lineWidth = Math.max(1, 2.6 * s);
+  ctx.beginPath();
+  ctx.moveTo(p.x - r * 0.5, p.y + r * 0.95); ctx.lineTo(p.x - r * 0.24, p.y + r * 1.5);
+  ctx.moveTo(p.x + r * 0.5, p.y + r * 0.95); ctx.lineTo(p.x + r * 0.24, p.y + r * 1.5);
+  ctx.stroke();
+  ctx.fillStyle = '#8a6238';
+  ctx.fillRect(p.x - r * 0.26, p.y + r * 1.48, r * 0.52, r * 0.4);
 }
 
 // ---- quest beacon, shards, lanterns, particles ----
@@ -710,18 +1019,25 @@ function drawSkyRingsThermalsAndRoute() {
       ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.3, 0, 0, 6.29); ctx.stroke();
     }
   }
+  let nearestRing = -1, nearestRingD = 1e9;
+  SKY_RINGS.forEach((ring, i) => {
+    if (S.ringsClaimed.has(i)) return;
+    const d = Math.hypot(S.player.x - ring.x, S.player.y - ring.y);
+    if (d < nearestRingD) { nearestRingD = d; nearestRing = i; }
+  });
   SKY_RINGS.forEach((ring, i) => {
     const p = project(ring.x, ring.y, ring.z);
     if (!p || p.depth > 2800) return;
     const claimed = S.ringsClaimed.has(i);
-    const r = Math.max(7, Math.min(92, 105 * p.s));
+    const r = Math.max(6, Math.min(62, 88 * p.s));
     ctx.strokeStyle = claimed ? 'rgba(168,230,195,0.55)' : '#ffd94e';
-    ctx.lineWidth = Math.max(2.4, 11 * p.s);
+    ctx.lineWidth = Math.max(2.2, 8 * p.s);
     ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 6.29); ctx.stroke();
     ctx.strokeStyle = claimed ? 'rgba(168,230,195,0.3)' : 'rgba(232,106,43,0.85)';
     ctx.lineWidth = Math.max(1.4, 4.5 * p.s);
     ctx.beginPath(); ctx.arc(p.x, p.y, r * 0.86, 0, 6.29); ctx.stroke();
-    if (!claimed && p.depth > 800 && p.depth < 1500) label(ring.x, ring.y, ring.z + 130, `SKY RING ${i + 1}/12`);
+    if (!claimed && i === nearestRing && p.depth > 650 && p.depth < 1450)
+      label(ring.x, ring.y, ring.z + 128, `SKY RING ${i + 1}/12 · ${ring.route}`);
   });
   // Golden chevrons on the ground point along the quest route.
   const target = questTarget();
@@ -782,12 +1098,51 @@ function drawEntities() {
     draw: () => drawPerson(n.x, n.y, 0, n.angle, n.coat, n.hat, n.walkPhase, n.wait <= 0, n.name, false),
   });
   for (const d of S.deer) items.push({ x: d.x, y: d.y, draw: () => drawDeer(d) });
+  for (const sh of S.sheep) items.push({ x: sh.x, y: sh.y, draw: () => drawSheep(sh) });
+  CHECKPOINT_GATES.forEach((gate, i) =>
+    items.push({ x: gate.x, y: gate.y, keep: true, draw: () => drawCheckpointGate(gate, i) }));
+  EMBER_CACHES.forEach((cache, i) => {
+    if (S.cachesDug.has(i)) return;
+    items.push({ x: cache.x, y: cache.y, draw: () => {
+      const p = project(cache.x, cache.y, 0);
+      if (!p || p.depth > 1100) return;
+      const s = p.s;
+      ctx.fillStyle = '#8a6a42'; // little dug-earth mound
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, 26 * s, 9 * s, 0, 0, 6.29); ctx.fill();
+      const sparkle = 0.55 + Math.sin(S.time * 4 + i * 2) * 0.45;
+      ctx.fillStyle = `rgba(255,217,78,${sparkle})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y - 16 * s, Math.max(1.6, 4.4 * s), 0, 6.29); ctx.fill();
+      if (p.depth < 560) label(cache.x, cache.y, 66, '🐾 Ember smells something…');
+    } });
+  });
+  REGATTA_LANTERNS.forEach((lantern, i) => {
+    items.push({ x: lantern.x, y: lantern.y, keep: true, draw: () => {
+      const bob = Math.sin(S.time * 2 + i * 1.7) * 5;
+      const p = project(lantern.x, lantern.y, 20 + bob);
+      if (!p || p.depth > 1900) return;
+      const s = p.s, lit = S.lanternsLit.has(i);
+      if (lit) {
+        const g = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, 54 * s);
+        g.addColorStop(0, 'rgba(255,184,78,0.8)'); g.addColorStop(1, 'rgba(255,184,78,0)');
+        ctx.fillStyle = g; ctx.fillRect(p.x - 56 * s, p.y - 56 * s, 112 * s, 112 * s);
+      }
+      ctx.fillStyle = lit ? '#ffb84e' : '#e8d9b8';
+      ctx.beginPath(); ctx.roundRect(p.x - 11 * s, p.y - 14 * s, 22 * s, 28 * s, 8 * s); ctx.fill();
+      ctx.fillStyle = '#8c4a3c';
+      ctx.fillRect(p.x - 12 * s, p.y - 18 * s, 24 * s, 5 * s);
+      ctx.fillRect(p.x - 12 * s, p.y + 13 * s, 24 * s, 5 * s);
+    } });
+  });
+  items.push({ x: S.boat.x, y: S.boat.y, keep: true, draw: () => drawSailboat() });
   for (const car of S.traffic) items.push({ x: car.x, y: car.y, keep: true, draw: () => drawBuggy(car, car.colour, true) });
   items.push({ x: S.buggy.x, y: S.buggy.y, keep: true, draw: () => drawBuggy(S.buggy, '#2b8a8f', S.driving) });
   if (!S.driving) items.push({
     x: S.player.x, y: S.player.y, keep: true,
     draw: () => drawPerson(S.player.x, S.player.y, S.player.z, S.player.angle, '#2b7a8f', '#e86a2b', S.player.walkPhase, S.player.moving, null, true),
   });
+  // Ember last, so she sits visibly in the buggy / boat beside you.
+  items.push({ x: S.fox.x, y: S.fox.y, keep: true,
+    draw: () => drawFox(S.fox.x, S.fox.y, S.fox.angle, S.driving || S.sailing) });
   for (const it of items) {
     const rx = it.x - camX, ry = it.y - camY;
     it.depth = rx * fwdX + ry * fwdY;
@@ -809,6 +1164,7 @@ function drawEntities() {
     ctx.quadraticCurveTo(p.x + w * 0.4, p.y + 3 * p.s, p.x + w, p.y - flap);
     ctx.stroke();
   }
+  drawBalloon();
   for (const pt of S.particles) {
     const p = project(pt.x, pt.y, pt.z);
     if (!p) continue;
@@ -860,6 +1216,30 @@ function drawMinimap(cx, cy, r, full = false) {
   ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.29); ctx.clip();
   ctx.fillStyle = '#87a96b';
   ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  ctx.fillStyle = '#68a8c2'; // Emberport sea
+  ctx.beginPath(); ctx.ellipse(mx(-1750), my(1250), r * 0.34, r * 0.42, 0.5, 0, 6.29); ctx.fill();
+  for (const f of FIELDS) { // crop fields
+    ctx.globalAlpha = 0.55; ctx.fillStyle = f.c;
+    ctx.fillRect(mx(f.x), my(f.y), f.w * scale, f.d * scale);
+    ctx.globalAlpha = 1;
+  }
+  ctx.strokeStyle = '#6faec6'; // river
+  ctx.lineWidth = full ? 6 : 3.4; ctx.lineCap = 'round';
+  ctx.beginPath();
+  RIVER.forEach(([x, y], i) => (i ? ctx.lineTo(mx(x), my(y)) : ctx.moveTo(mx(x), my(y))));
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(47,93,62,0.75)'; // forest clusters
+  for (let i = 0; i < 46; i++) {
+    const fx = (((i + 1) * 2654435761 >>> 9) % 3000) - 1500, fy = (((i + 7) * 2246822519 >>> 11) % 2800) - 1400;
+    if (Math.hypot(fx + 300, fy + 420) < 420) continue;
+    ctx.beginPath(); ctx.arc(mx(fx), my(fy), full ? 7 : 4, 0, 6.29); ctx.fill();
+  }
+  ctx.fillStyle = '#8d9bb0'; // edge mountains
+  for (const [mxp, myp] of [[-1620, -620], [1620, -420], [1540, 720], [-1560, 260], [620, -1640], [-720, -1620]]) {
+    const X = mx(mxp), Y = my(myp), ms = full ? 17 : 10;
+    poly([{ x: X - ms, y: Y + ms * 0.7 }, { x: X, y: Y - ms }, { x: X + ms, y: Y + ms * 0.7 }], '#8d9bb0');
+    poly([{ x: X - ms * 0.32, y: Y - ms * 0.42 }, { x: X, y: Y - ms }, { x: X + ms * 0.32, y: Y - ms * 0.42 }], '#f4f8ff');
+  }
   for (const d of DISTRICTS) {
     ctx.fillStyle = d.id === 'lake' ? '#7fbcd2' : d.ground;
     ctx.beginPath();
@@ -899,10 +1279,14 @@ function drawMinimap(cx, cy, r, full = false) {
     ctx.fillStyle = '#fff6e0';
     ctx.beginPath(); ctx.arc(mx(d.x), my(d.y), full ? 6 : 4, 0, 6.29); ctx.fill();
     if (full || r > 95) {
-      ctx.font = `700 ${full ? 21 : 11.5}px Georgia, serif`;
+      ctx.font = `700 ${full ? 22 : 12}px Georgia, serif`;
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(38,44,30,0.85)';
-      ctx.fillText(full ? d.name : d.name.replace('Lantern ','').replace(' Hollow','').replace(' Ruins','').replace(' Mirror',''), mx(d.x), my(d.y) - (full ? 14 : 9));
+      const name = full ? d.name : d.name.replace('Lantern ','').replace(' Hollow','').replace(' Ruins','').replace(' Mirror','');
+      ctx.strokeStyle = 'rgba(246,236,216,0.9)';
+      ctx.lineWidth = full ? 4.5 : 3.2;
+      ctx.strokeText(name, mx(d.x), my(d.y) + (full ? 26 : 17));
+      ctx.fillStyle = '#33402a';
+      ctx.fillText(name, mx(d.x), my(d.y) + (full ? 26 : 17));
     }
   }
   SKY_RINGS.forEach((ring, i) => {
@@ -923,6 +1307,22 @@ function drawMinimap(cx, cy, r, full = false) {
     ctx.fillStyle = '#12303a';
     text('C', mx(ct.x), my(ct.y) + (full ? 6 : 4.5), full ? 15 : 10.5, '#12303a', 800, 'center');
   }
+  CHECKPOINT_GATES.forEach((gate, i) => { // grand tour gates, numbered
+    const X = mx(gate.x), Y = my(gate.y), gs = full ? 11 : 7;
+    ctx.fillStyle = S.tour.active && S.tour.gate === i ? '#ffd94e' : '#f6ecd8';
+    ctx.beginPath(); ctx.roundRect(X - gs, Y - gs, gs * 2, gs * 2, 3); ctx.fill();
+    ctx.strokeStyle = '#2c2c34'; ctx.lineWidth = 1.6; ctx.stroke();
+    text(String(i + 1), X, Y + (full ? 5.5 : 4), full ? 14 : 10, '#2c2c34', 800, 'center');
+  });
+  REGATTA_LANTERNS.forEach((lantern, i) => {
+    ctx.fillStyle = S.lanternsLit.has(i) ? '#ffb84e' : 'rgba(255,246,224,0.85)';
+    ctx.beginPath(); ctx.arc(mx(lantern.x), my(lantern.y), full ? 5.5 : 3.6, 0, 6.29); ctx.fill();
+  });
+  EMBER_CACHES.forEach((cache, i) => {
+    if (!full) return;
+    text(S.cachesDug.has(i) ? '✓' : '🐾', mx(cache.x), my(cache.y) + 5, 13, '#7a4a1b', 800, 'center');
+  });
+  text('⛵', mx(S.boat.x), my(S.boat.y) + (full ? 7 : 5), full ? 19 : 13, '#12303a', 800, 'center');
   // Buggy marker, then the traveller as a facing arrow.
   ctx.fillStyle = '#2b8a8f';
   ctx.beginPath(); ctx.arc(mx(S.buggy.x), my(S.buggy.y), full ? 8 : 5.5, 0, 6.29); ctx.fill();
@@ -947,9 +1347,9 @@ function drawMinimap(cx, cy, r, full = false) {
 function drawHud() {
   // Title + quest tracker, top-left.
   text('EMBERFALL VALE', 24, 40, 27, '#ffe9b8', 800, 'left', 'Georgia, serif');
-  text('ride the Emberwind · 6 districts · 12 sky rings · 9 contracts', 25, 62, 14.5, 'rgba(255,246,224,0.92)', 700, 'left', 'Georgia, serif');
+  text('glide · sail · race — 6 districts · 12 sky rings · Ember the fox', 25, 62, 14.5, 'rgba(255,246,224,0.95)', 700, 'left', 'Georgia, serif');
   const q = QUESTS[S.quest];
-  panel(18, 76, 392, 140);
+  panel(18, 76, 398, 168);
   if (q) {
     text(`QUEST ${S.quest + 1}/6 · ${q.title}`, 36, 106, 17.5, '#ffd94e', 800);
     wrapText(q.task, 36, 132, 338, 16.5, '#fff6e0');
@@ -971,6 +1371,8 @@ function drawHud() {
   } else {
     text('CONTRACTS 9/9 complete ✦', 36, 196, 14.5, '#7fd4e0', 800);
   }
+  text(`🦊 caches ${S.cachesDug.size}/6 · ⛵ lanterns ${S.lanternsLit.size}/5 · 🏁 tour ${S.tour.best ? formatRaceTime(S.tour.best) : '8 gates'} · ⚙ upgrades ${S.upgrades.size}/4`,
+    36, 224, 14, '#ffd98a', 700);
   // Compass strip, top-centre.
   const cw = 330, cx = W / 2 - cw / 2;
   panel(cx, 16, cw, 34, 0.55);
@@ -984,13 +1386,24 @@ function drawHud() {
   }
   poly([{ x: W / 2 - 7, y: 52 }, { x: W / 2 + 7, y: 52 }, { x: W / 2, y: 62 }], '#ffd94e');
   if (S.demo) {
-    panel(W / 2 - 190, 66, 380, 36, 0.62);
-    text('▶ DEMO — press any key or click to play', W / 2, 90, 16.5, '#ffe9b8', 700, 'center');
+    panel(W / 2 - 168, 60, 336, 32, 0.55);
+    text('▶ attract mode — press any key to play', W / 2, 82, 15, '#ffe9b8', 700, 'center');
+  }
+  if (S.tour.active) {
+    panel(W / 2 - 176, 100, 352, 34, 0.72);
+    text(`🏁 GRAND TOUR · gate ${Math.min(8, S.tour.gate + 1)}/8 · ${formatRaceTime(S.tour.time)} · next ${CHECKPOINT_GATES[S.tour.gate].name}`,
+      W / 2, 123, 15.5, '#ffd94e', 800, 'center');
+  } else if (S.sailing) {
+    panel(W / 2 - 176, 100, 352, 34, 0.72);
+    text(`⛵ SAILING LAKE MIRROR · lanterns ${S.lanternsLit.size}/5 · W/S trim · A/D steer`,
+      W / 2, 123, 15.5, '#aee6f5', 800, 'center');
   }
   // Wallet, shards, level, clock — top-right.
-  panel(W - 252, 16, 234, 122);
+  panel(W - 252, 16, 234, 146);
   text(`🪙 ${S.coins}    ◆ ${S.shards}/24 shards`, W - 234, 48, 18, '#fff6e0', 700);
   text(`◎ rings ${S.ringsClaimed.size}/12   ✦ places ${S.landmarksFound.size}/8`, W - 234, 122, 14.5, '#ffd98a', 700);
+  text(UPGRADES.map((u) => `${S.upgrades.has(u.id) ? '✓' : '·'}${u.name.replace('Emberwing II','Wing').replace('Turbo Buggy II','Turbo').replace('Trail Boots','Boots').replace("Ember's Bell",'Bell')}`).join('  '),
+    W - 234, 146, 12.5, 'rgba(255,246,224,0.85)', 700);
   text(`Level ${S.level}`, W - 234, 76, 16, '#a8e6c3', 800);
   ctx.fillStyle = 'rgba(255,255,255,0.18)';
   ctx.beginPath(); ctx.roundRect(W - 160, 64, 128, 11, 5); ctx.fill();
@@ -1000,7 +1413,7 @@ function drawHud() {
   const clockM = Math.floor((S.dayT * 24 % 1) * 60);
   text(`${isDusk() ? '🌙' : '☀'} ${String(clockH).padStart(2, '0')}:${String(clockM).padStart(2, '0')}${S.raining ? '  🌧 rain' : ''}`, W - 234, 100, 15, 'rgba(255,246,224,0.9)', 600);
   // Minimap, bottom-right.
-  drawMinimap(W - 128, H - 140, 104);
+  drawMinimap(W - 134, H - 146, 112);
   // Speedometer while driving.
   if (S.driving) {
     panel(W - 392, H - 92, 128, 66);
@@ -1008,20 +1421,22 @@ function drawHud() {
     text('km/h', W - 328, H - 32, 13, 'rgba(255,246,224,0.8)', 600, 'center');
   }
   // Controls hint, bottom-left.
-  panel(18, H - 92, 430, 74, 0.6);
+  panel(18, H - 92, 478, 74, 0.6);
   text(S.gliding
     ? 'GLIDING — A/D steer · SHIFT dive · ride thermals to climb · G land'
-    : S.driving
-      ? 'W/S drive · A/D steer · SPACE handbrake · G sail · F hop out'
-      : 'W walk · A/D turn · SHIFT sprint · SPACE jump · E use · F buggy · G glide', 34, H - 60, 15, '#fff6e0', 600);
+    : S.sailing
+      ? 'SAILING — W/S trim sail · A/D steer · F come ashore at the jetty'
+      : S.driving
+        ? 'W/S drive · A/D steer · SPACE handbrake · G sail · F hop out'
+        : 'W walk · A/D turn · SHIFT sprint · SPACE jump · E use/buy · F buggy/boat · G glide', 34, H - 60, 14.5, '#fff6e0', 600);
   text('Mouse drag: look · wheel: zoom · M map · H help · N sound', 34, H - 36, 14, 'rgba(255,246,224,0.8)', 600);
   if (S.gliding) { // wind stamina bar under the compass
-    panel(W / 2 - 130, 108, 260, 30, 0.62);
-    text(S.inThermal ? 'THERMAL LIFT ↑' : 'WIND', W / 2 - 112, 128, 13.5, '#ffd98a', 800);
+    panel(W / 2 - 130, 100, 260, 30, 0.62);
+    text(S.inThermal ? 'THERMAL LIFT ↑' : 'WIND', W / 2 - 112, 120, 13.5, '#ffd98a', 800);
     ctx.fillStyle = 'rgba(255,255,255,0.18)';
-    ctx.beginPath(); ctx.roundRect(W / 2 - 30, 116, 140, 12, 6); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(W / 2 - 30, 108, 140, 12, 6); ctx.fill();
     ctx.fillStyle = S.inThermal ? '#7fe0a8' : '#ffb84e';
-    ctx.beginPath(); ctx.roundRect(W / 2 - 30, 116, 140 * (S.windStamina / 100), 12, 6); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(W / 2 - 30, 108, 140 * (S.windStamina / 100), 12, 6); ctx.fill();
   }
   // District banner.
   if (S.bannerT > 0) {
@@ -1061,26 +1476,28 @@ function wrapText(str, x, y, maxW, size, colour) {
 }
 
 function drawMapOverlay() {
-  ctx.fillStyle = 'rgba(18,24,20,0.72)';
+  ctx.fillStyle = 'rgba(18,24,20,0.82)';
   ctx.fillRect(0, 0, W, H);
-  const r = Math.min(W, H) * 0.42;
-  panel(W / 2 - r - 26, H / 2 - r - 58, r * 2 + 52, r * 2 + 116, 0.92);
+  const r = Math.min(W, H) * 0.40;
+  panel(W / 2 - r - 26, H / 2 - r - 58, r * 2 + 52, r * 2 + 140, 0.94);
   text('EMBERFALL VALE — MAP', W / 2, H / 2 - r - 22, 27, '#ffe9b8', 800, 'center', 'Georgia, serif');
   drawMinimap(W / 2, H / 2 + 6, r, true);
-  text('— quest route · ◎ 12 sky rings · ✦ 8 landmarks · C contract · ▲ you · M to close', W / 2, H / 2 + r + 44, 16, 'rgba(255,246,224,0.95)', 700, 'center');
+  text('— quest route · ◎ 12 sky rings · ✦ 8 landmarks · C contract · ▲ you', W / 2, H / 2 + r + 40, 16, 'rgba(255,246,224,0.95)', 700, 'center');
+  text('🏁 8 grand-tour gates · ⛵ sailboat + 5 lanterns · 🐾 6 fox caches · M to close', W / 2, H / 2 + r + 64, 15, '#ffd98a', 700, 'center');
 }
 
 function drawHelp() {
   ctx.fillStyle = 'rgba(18,24,20,0.66)';
   ctx.fillRect(0, 0, W, H);
-  const w = 660, h = 570, x = W / 2 - w / 2, y = H / 2 - h / 2;
+  const w = 680, h = 600, x = W / 2 - w / 2, y = H / 2 - h / 2;
   panel(x, y, w, h, 0.94);
   text('EMBERFALL VALE', W / 2, y + 52, 34, '#ffe9b8', 800, 'center', 'Georgia, serif');
-  text('Foot, buggy or Emberwing: 6 districts, 12 sky rings, 9 contracts, 8 landmarks.', W / 2, y + 82, 16.5, '#fff6e0', 600, 'center', 'Georgia, serif');
+  text('Foot, buggy, Emberwing or sailboat — with Ember the fox at your heel.', W / 2, y + 82, 16.5, '#fff6e0', 600, 'center', 'Georgia, serif');
   const lines = [
     ['W / S', 'walk · drive / reverse'], ['A / D', 'turn · steer'],
     ['SHIFT', 'sprint (lvl 2) · turbo buggy (lvl 3)'], ['SPACE', 'jump · handbrake drift'],
-    ['E', 'talk, light lanterns, wake the beacon'], ['F', 'enter / leave the buggy'],
+    ['E', 'talk · light lanterns · buy upgrades at the market stall'],
+    ['F', 'enter / leave the buggy · cast off in the sailboat'],
     ['G', 'unfurl the Emberwing and glide · sail on the buggy'],
     ['Mouse', 'drag to look around · wheel to zoom'], ['M / H / N', 'map · help · sound'],
   ];

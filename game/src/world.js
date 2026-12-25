@@ -1,4 +1,4 @@
-// Emberfall Vale — the world itself: five districts, the roads between them,
+// Emberfall Vale — the world itself: six districts, the roads between them,
 // every building, tree, crystal, lantern, shard and neighbour placed by hand
 // and by seeded scatter. Pure data + tiny geometry helpers; sim.js moves
 // things around in it and render.js draws it.
@@ -176,6 +176,18 @@ export function buildWorld() {
     objects.push({ kind: 'windmill', x, y, w: 64, d: 64, h: 250, solid: 40, seed: x });
   for (const [x, y, label] of [[-920, 900, 'SKY DOCK'], [-360, 560, 'SKY DOCK'], [1320, 900, 'SKY DOCK']])
     objects.push({ kind: 'skydock', x, y, w: 58, d: 58, h: 210, solid: 36, seed: y, label });
+
+  // --- Signposts at the junctions, edge mountains, the upgrade stall
+  // and the Lake Mirror jetty: navigation you can read from the road. ---
+  for (const [x, y, label] of [[-260, 560, 'EMBERPORT · MARKET'], [430, 560, 'SUNSPIRE →'],
+      [-420, -180, 'PINEWATCH · LAKE'], [420, -160, 'CRYSTAL →'], [430, 1240, 'SOUTH ROAD'],
+      [-420, -1180, 'NORTH ROAD']])
+    objects.push({ kind: 'signpost', x: x + 58, y: y + 44, w: 14, d: 14, h: 96, solid: 12, seed: x, label });
+  for (const [x, y, h] of [[-1700, -620, 430], [1700, -420, 460], [1680, 760, 400],
+      [-1640, 260, 420], [620, -1720, 450], [-720, -1700, 420], [240, 1740, 390]])
+    objects.push({ kind: 'mountain', x, y, w: 360, d: 360, h, solid: 130, seed: x * 0.01 });
+  objects.push({ kind: 'upgradestall', x: 170, y: 190, w: 86, d: 64, h: 74, solid: 34, seed: 11, label: 'UPGRADES' });
+  objects.push({ kind: 'jetty', x: -300, y: -150, w: 44, d: 120, h: 10, solid: 0, seed: 12, label: 'SAILBOAT · F' });
 
   // --- Sun shards: 24 collectibles at landmarks and along routes ---
   const shardSpots = [

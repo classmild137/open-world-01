@@ -6,9 +6,13 @@
 import { buildWorld, DISTRICTS, NEIGHBOURS, QUESTS, GREETINGS, ROADS, WORLD_R, makeRng } from './world.js';
 import { SKY_RINGS, THERMALS, GLIDE, stepGlide, ringsThreaded } from './emberwind-sky-sail.js';
 import { CONTRACTS, LANDMARKS, contractSatisfied, undiscoveredLandmark } from './contracts-and-discoveries.js';
+import { EMBER_CACHES, makeFoxCompanion, stepFoxCompanion, foxSmellsCache, makeSheepFlock, stepSheepFlock } from './companion-fox-and-ember-caches.js';
+import { REGATTA_LANTERNS, makeSailboat, stepSailboat, lanternsLitByHull, JETTY } from './sailboat-lantern-regatta.js';
+import { CHECKPOINT_GATES, GRAND_TOUR_PAR, makeGrandTour, stepGrandTour, formatRaceTime } from './buggy-checkpoint-grand-tour.js';
+import { UPGRADE_STALL, UPGRADES, nextUpgrade, tryBuyUpgrade } from './market-upgrades-and-ember-economy.js';
 import * as sfx from './audio.js';
 
-export { SKY_RINGS, THERMALS, CONTRACTS, LANDMARKS };
+export { SKY_RINGS, THERMALS, CONTRACTS, LANDMARKS, EMBER_CACHES, REGATTA_LANTERNS, CHECKPOINT_GATES, UPGRADES, UPGRADE_STALL, JETTY, formatRaceTime };
 
 export const S = {
   time: 0, dayT: 0.34, raining: false, rainT: 90,
@@ -26,6 +30,12 @@ export const S = {
   gliding: false, sailUp: false, windStamina: 100, inThermal: false,
   ringsClaimed: new Set(), contract: 0, contractsDone: 0,
   landmarksFound: new Set(), justLanded: false,
+  // v3 systems: fox companion + caches, sailboat regatta, grand tour
+  // checkpoint race, market upgrades, sheep and the vale balloon.
+  fox: makeFoxCompanion(-1010, 1050), cachesDug: new Set(),
+  boat: makeSailboat(), sailing: false, lanternsLit: new Set(),
+  tour: makeGrandTour(), upgrades: new Set(),
+  sheep: [], balloon: { angle: 0.6, x: 0, y: 0, z: 620 },
 };
 
 const rng = makeRng(777);
@@ -44,6 +54,7 @@ for (let i = 0; i < 9; i++) {
 }
 for (let i = 0; i < 14; i++)
   S.birds.push({ x: (rng() - 0.5) * 3000, y: (rng() - 0.5) * 3000, z: 400 + rng() * 180, angle: rng() * 6.28, speed: 60 + rng() * 50, phase: rng() * 6 });
+S.sheep = makeSheepFlock(rng);
 
 export function questTarget() {
   const q = QUESTS[S.quest];
@@ -124,6 +135,20 @@ export function interact() {
     for (let i = 0; i < 5; i++) launchFirework();
     return;
   }
+  if (!S.demo && Math.hypot(p.x - UPGRADE_STALL.x, p.y - UPGRADE_STALL.y) < 135) {
+    const res = tryBuyUpgrade(S.upgrades, S.coins);
+    if (res.ok) {
+      S.coins -= res.upgrade.cost;
+      S.upgrades.add(res.upgrade.id);
+      sfx.sfxLevelUp(); sfx.sfxCoin();
+      burst(UPGRADE_STALL.x, UPGRADE_STALL.y, 90, '#7fe0a8', 28);
+      const next = nextUpgrade(S.upgrades);
+      toast(`${res.upgrade.name} fitted — ${res.upgrade.blurb}!${next ? ` Next: ${next.name} (${next.cost} coins)` : ' Stall sold out — fully upgraded!'}`, 6);
+    } else if (res.reason === 'too-poor') {
+      toast(`${res.upgrade.name}: ${res.upgrade.cost} coins — ${res.upgrade.blurb}. You have ${S.coins}.`, 5);
+    } else toast('Fully upgraded, traveller. The vale is yours.', 4);
+    return;
+  }
   // Otherwise greet the nearest neighbour.
   for (const n of S.neighbours)
     if (Math.hypot(p.x - n.x, p.y - n.y) < 85) {
@@ -136,7 +161,15 @@ export function interact() {
 
 export function toggleVehicle() {
   const p = S.player, b = S.buggy;
-  if (S.driving) {
+  if (S.sailing) {
+    S.sailing = false;
+    p.x = JETTY.x; p.y = JETTY.y + 26; p.angle = 1.57;
+    toast('Ashore at the jetty. F to cast off again.', 3);
+  } else if (!S.driving && Math.hypot(p.x - S.boat.x, p.y - S.boat.y) < 125) {
+    S.sailing = true;
+    sfx.sfxSplash(); sfx.sfxHorn();
+    toast('Sailing Lake Mirror — W/S trim sail, A/D steer. Light the 5 regatta lanterns!', 4.5);
+  } else if (S.driving) {
     S.driving = false;
     p.x = b.x + Math.cos(b.angle + 1.57) * 46;
     p.y = b.y + Math.sin(b.angle + 1.57) * 46;
@@ -152,6 +185,7 @@ export function toggleVehicle() {
 // G key: unfurl / furl the Emberwing on foot; raise / lower the buggy sail.
 export function toggleGlide() {
   const p = S.player;
+  if (S.sailing) { toast('Hands on the tiller — F to come ashore first.', 2.6); return; }
   if (S.driving) {
     S.sailUp = !S.sailUp;
     toast(S.sailUp ? 'Sail up — the Emberwind pushes the buggy. Steering runs loose!' : 'Sail furled.', 3);
@@ -379,10 +413,29 @@ export function update(dt) {
   if (input.vehicle && vehicleCooldown <= 0) { toggleVehicle(); vehicleCooldown = 1.2; }
 
   const p = S.player, b = S.buggy;
-  if (S.driving) {
+  if (!S.staged) { // screenshot staging freezes the cast, world stays alive
+  if (S.sailing) {
+    // Sailboat: trim and steer on Lake Mirror, lanterns light as you pass.
+    const turn = S.demo ? input.turn
+      : (key('KeyD') || key('ArrowRight') ? 1 : 0) - (key('KeyA') || key('ArrowLeft') ? 1 : 0);
+    stepSailboat(S.boat, { fwd: input.fwd, turn }, dt);
+    p.x = S.boat.x; p.y = S.boat.y; p.angle = S.boat.angle; p.moving = S.boat.speed > 20;
+    if (S.boat.speed > 120 && rng() < 0.5)
+      S.particles.push({ x: S.boat.x - Math.cos(S.boat.angle) * 46, y: S.boat.y - Math.sin(S.boat.angle) * 46, z: 6, vx: 0, vy: 0, vz: 14, life: 0.7, colour: '#dff2f8' });
+    for (const i of lanternsLitByHull(S.boat, S.lanternsLit)) {
+      S.lanternsLit.add(i);
+      S.coins += 20; gainXp(25);
+      sfx.sfxLantern(); sfx.sfxCoin();
+      burst(REGATTA_LANTERNS[i].x, REGATTA_LANTERNS[i].y, 46, '#ffb84e', 26);
+      toast(S.lanternsLit.size >= 5
+        ? 'Lantern Regatta complete — Lake Mirror glows! +60 bonus coins'
+        : `Regatta lantern lit (${S.lanternsLit.size}/5) +20 coins`, 4.5);
+      if (S.lanternsLit.size >= 5) S.coins += 60;
+    }
+  } else if (S.driving) {
     // Buggy physics: throttle, steering that tightens with speed, handbrake drift.
     const turbo = S.level >= 3 && input.sprint;
-    const maxSpeed = (turbo ? 620 : 460) + (S.sailUp ? 150 : 0);
+    const maxSpeed = (turbo ? 620 : 460) + (S.sailUp ? 150 : 0) + (S.upgrades.has('turbo2') ? 95 : 0);
     b.speed += input.fwd * (input.fwd > 0 ? 340 : 420) * dt;
     if (S.sailUp && input.fwd > 0) b.speed += 130 * dt; // Emberwind in the sail
     b.speed -= b.speed * (input.fwd === 0 ? 0.9 : 0.22) * dt;
@@ -399,6 +452,8 @@ export function update(dt) {
     if (Math.hypot(cx - nx, cy - ny) > 2) b.speed *= 0.55;
     b.x = cx; b.y = cy;
     p.x = b.x; p.y = b.y; p.angle = b.angle; p.moving = Math.abs(b.speed) > 8;
+    if (Math.abs(b.speed) > 300 && rng() < 0.55)
+      S.particles.push({ x: b.x - Math.cos(b.angle) * 44, y: b.y - Math.sin(b.angle) * 44, z: 12, vx: -Math.cos(b.angle) * 60, vy: -Math.sin(b.angle) * 60, vz: 34, life: 0.55, colour: '#d9c48f' });
     if (turbo && Math.abs(b.speed) > 380 && rng() < 0.6)
       S.particles.push({ x: b.x - Math.cos(b.angle) * 40, y: b.y - Math.sin(b.angle) * 40, z: 16, vx: -Math.cos(b.angle) * 90, vy: -Math.sin(b.angle) * 90, vz: 26, life: 0.4, colour: '#ffb84e' });
   } else if (S.gliding) {
@@ -407,6 +462,7 @@ export function update(dt) {
       : (key('KeyD') || key('ArrowRight') ? 1 : 0) - (key('KeyA') || key('ArrowLeft') ? 1 : 0);
     const ev = stepGlide(p, { turn, sprint: !!input.sprint }, dt, S.windStamina);
     S.windStamina = ev.stamina;
+    if (S.upgrades.has('wing2') && !ev.inThermal) S.windStamina = Math.min(100, S.windStamina + dt * 3.5);
     S.inThermal = ev.inThermal;
     p.moving = true;
     p.walkPhase += dt * 4;
@@ -430,7 +486,7 @@ export function update(dt) {
   } else {
     // On foot: camera-relative WASD, sprint, jump, swim-slow in the lake.
     S.windStamina = Math.min(100, S.windStamina + GLIDE.staminaRefill * dt);
-    const run = input.sprint ? (S.level >= 2 ? 330 : 265) : 185;
+    const run = (input.sprint ? (S.level >= 2 ? 330 : 265) : 185) + (S.upgrades.has('boots') ? 45 : 0);
     let mx = 0, my = 0;
     if (S.demo) {
       p.angle += input.turn * 3.4 * dt;
@@ -460,14 +516,14 @@ export function update(dt) {
   }
 
   // Camera eases behind the traveller / buggy; mouse drag offsets it.
-  const focusAngle = S.driving ? b.angle : p.angle;
+  const focusAngle = (S.driving || S.sailing) ? (S.sailing ? S.boat.angle : b.angle) : p.angle;
   if (!S.mouseOrbit) {
     let diff = focusAngle - S.cam.yaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
     S.cam.yaw += diff * Math.min(1, dt * (S.driving ? 2.6 : 3.4));
   }
-  S.cam.dist += ((S.gliding ? 500 : S.driving ? 430 : 320) - S.cam.dist) * Math.min(1, dt * 2);
+  S.cam.dist += ((S.gliding ? 500 : S.sailing ? 460 : S.driving ? 430 : 320) - S.cam.dist) * Math.min(1, dt * 2);
 
   checkContractsAndDiscoveries();
   S.justLanded = false;
@@ -509,6 +565,46 @@ export function update(dt) {
     } else if (S.raceT <= 0) { S.raceT = q.time; toast('The bell rang — the race resets. Drive, traveller!', 4); }
   }
 
+  // --- Ember the fox: heel, ride, and dig up ember caches ---
+  stepFoxCompanion(S.fox, S.sailing ? S.boat : S.driving ? b : p, dt, S.driving || S.sailing);
+  if (!S.driving && !S.sailing && !S.gliding) {
+    const ci = foxSmellsCache(S.fox, p, S.cachesDug);
+    if (ci >= 0) {
+      S.fox.digging += dt;
+      if (rng() < 0.7) burst(EMBER_CACHES[ci].x, EMBER_CACHES[ci].y, 18, '#a5855c', 2);
+      if (S.fox.digging > 1.1) {
+        S.fox.digging = 0;
+        S.cachesDug.add(ci);
+        const pay = (S.upgrades.has('foxbell') ? 90 : 45);
+        S.coins += pay; gainXp(35);
+        sfx.sfxPickup(); sfx.sfxCoin();
+        burst(EMBER_CACHES[ci].x, EMBER_CACHES[ci].y, 60, '#ffd94e', 32);
+        toast(`Ember dug up the ${EMBER_CACHES[ci].name}! (${S.cachesDug.size}/6) +${pay} coins`, 5);
+      }
+    } else S.fox.digging = 0;
+  }
+  // --- Grand Tour checkpoint race ---
+  const tourEvent = stepGrandTour(S.tour, p.x, p.y, S.driving, dt);
+  if (tourEvent === 'started') toast('🏁 Grand Tour! 8 gates around the vale — next: Sunspire road', 4.5);
+  else if (tourEvent === 'gate') {
+    sfx.sfxPickup();
+    burst(CHECKPOINT_GATES[S.tour.gate - 1].x, CHECKPOINT_GATES[S.tour.gate - 1].y, 90, '#7fe0a8', 24);
+    toast(`Gate ${S.tour.gate}/8 · ${formatRaceTime(S.tour.time)} — next: ${CHECKPOINT_GATES[S.tour.gate].name}`, 3.5);
+  } else if (tourEvent === 'finished') {
+    const bonus = S.tour.time < GRAND_TOUR_PAR ? 120 : 60;
+    S.coins += bonus; gainXp(80);
+    sfx.sfxWin();
+    toast(`🏁 Grand Tour finished in ${formatRaceTime(S.tour.time)} (par ${formatRaceTime(GRAND_TOUR_PAR)}) +${bonus} coins! Best ${formatRaceTime(S.tour.best)}`, 7);
+  }
+  } // end !S.staged
+
+  // --- balloon drifts its slow circle over the vale ---
+  S.balloon.angle += dt * 0.016;
+  S.balloon.x = Math.cos(S.balloon.angle) * 1050;
+  S.balloon.y = Math.sin(S.balloon.angle) * 900 + 100;
+  stepSheepFlock(S.sheep, dt, rng);
+
+  if (!S.staged) {
   // --- neighbours stroll, pause, greet ---
   for (const n of S.neighbours) {
     const d = Math.hypot(n.tx - n.x, n.ty - n.y);
@@ -573,6 +669,7 @@ export function update(dt) {
     const dc = Math.hypot(d.x, d.y);
     if (dc > WORLD_R - 60) { d.x *= (WORLD_R - 60) / dc; d.y *= (WORLD_R - 60) / dc; }
   }
+  } // end !S.staged (neighbours, traffic, deer)
   for (const bird of S.birds) {
     bird.x += Math.cos(bird.angle) * bird.speed * dt;
     bird.y += Math.sin(bird.angle) * bird.speed * dt;
